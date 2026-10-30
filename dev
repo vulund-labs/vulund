@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+vulund_root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec node "$vulund_root/scripts/dev.mjs" "$@"
