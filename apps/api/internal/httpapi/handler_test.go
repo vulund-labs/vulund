@@ -104,6 +104,9 @@ func TestCapabilitiesUnsupportedMethods(t *testing.T) {
 			if got := recorder.Header().Get("Allow"); got != "GET, HEAD" {
 				t.Fatalf("allow = %q, want %q", got, "GET, HEAD")
 			}
+			if got := recorder.Header().Get("Cache-Control"); got != "no-store" {
+				t.Fatalf("cache-control = %q, want %q", got, "no-store")
+			}
 			var body map[string]string
 			if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
 				t.Fatalf("decode: %v", err)

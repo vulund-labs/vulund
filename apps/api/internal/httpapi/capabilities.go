@@ -41,6 +41,9 @@ func PlannedCapabilities() []Capability {
 }
 
 func capabilitiesHandler(w http.ResponseWriter, r *http.Request) {
+	// Set shared headers first so every response path, including 405, matches
+	// the published contract in packages/contracts/README.md.
+	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{
@@ -49,7 +52,6 @@ func capabilitiesHandler(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, Capabilities{
 		SchemaVersion: CapabilitySchemaVersion,
 		Service:       "vulund-api",
