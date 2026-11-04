@@ -35,6 +35,7 @@ interface ViewerHook {
   stats: () => RendererStats;
   triangles: () => number;
   settled: () => Promise<void>;
+  orthoHeight: () => number;
 }
 
 /**
@@ -197,6 +198,7 @@ export function AssemblyViewer({state, onPick, onViewerReady}: ViewerProps) {
       camera: () => scene.getCameraSnapshot(),
       stats: () => scene.getStats(),
       triangles: () => scene.getTriangleCount(),
+      orthoHeight: () => scene.getOrthoHeight(),
       settled: async () => {
         await new Promise<void>((resolve) => {
           let last = -1;

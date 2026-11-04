@@ -73,6 +73,7 @@ export class AssemblyScene {
   private pendingFrame: number | null = null;
   private needsRender = true;
   private orthoHeight = 1;
+  private baseOrthoHeight = 1;
   private projection: 'perspective' | 'orthographic' = 'perspective';
   private display: DisplayMode = 'shaded-edges';
   private frameCount = 0;
@@ -131,18 +132,42 @@ export class AssemblyScene {
    * right-drag pans as a trackpad fallback.
    */
   private applyControlMapping() {
+    // Orthographic cameras cannot dolly: ACTION.DOLLY only slides the eye and
+    // leaves the frustum unchanged. ZOOM adjusts the extent, which is what a
+    // CAD user expects from wheel and Shift+middle in that projection.
+    const zoomAction =
+      this.projection === 'orthographic' ? CameraControls.ACTION.ZOOM : CameraControls.ACTION.DOLLY;
     const middle =
       this.modifierMiddleAction === 'rotate'
         ? CameraControls.ACTION.ROTATE
         : this.modifierMiddleAction === 'truck'
           ? CameraControls.ACTION.TRUCK
           : this.modifierMiddleAction === 'dolly'
-            ? CameraControls.ACTION.DOLLY
+            ? zoomAction
             : CameraControls.ACTION.ROTATE;
     this.cameraControls.mouseButtons.left = CameraControls.ACTION.NONE;
     this.cameraControls.mouseButtons.middle = middle;
     this.cameraControls.mouseButtons.right = CameraControls.ACTION.TRUCK;
-    this.cameraControls.mouseButtons.wheel = CameraControls.ACTION.DOLLY;
+    this.cameraControls.mouseButtons.wheel = zoomAction;
+  }
+
+  /**
+   * camera-controls' ZOOM path changes `camera.zoom`; mirror it into the
+   * frustum so wheel and Shift+middle visibly rescale the model.
+   */
+  private syncOrthoFromCamera() {
+    const zoom = this.orthographic.zoom;
+    if (!Number.isFinite(zoom) || zoom <= 0) return;
+    const desired = this.baseOrthoHeight / zoom;
+    if (Math.abs(desired - this.orthoHeight) > 1e-6) {
+      this.orthoHeight = desired;
+      this.updateOrthoFrustum();
+    }
+  }
+
+  /** Current orthographic view height, exposed for zoom assertions. */
+  getOrthoHeight(): number {
+    return this.orthoHeight;
   }
 
   /** Applies Ctrl/Cmd (pan) and Shift (dolly) modifiers to middle-drag. */
@@ -382,6 +407,8 @@ export class AssemblyScene {
     const size = new THREE.Vector3();
     box.getSize(size);
     this.orthoHeight = Math.max(size.x, size.y, size.z) * 1.35;
+    this.baseOrthoHeight = this.orthoHeight;
+    this.orthographic.zoom = 1;
     this.updateOrthoFrustum();
     const animation = this.cameraControls.fitToBox(box, options.animate ?? true, {
       paddingLeft: 0.06,
@@ -506,6 +533,7 @@ export class AssemblyScene {
     const delta = this.lastTick ? Math.min(0.1, (now - this.lastTick) / 1000) : 0.016;
     this.lastTick = now;
     const cameraMoving = this.cameraControls.update(delta);
+    if (this.projection === 'orthographic') this.syncOrthoFromCamera();
     if (cameraMoving || this.needsRender) {
       this.needsRender = false;
       this.renderer.render(this.scene, this.activeCamera());

@@ -19,6 +19,7 @@ interface ViewerHook {
   stats: () => {drawCalls: number; triangles: number; geometries: number; meshes: number; frames: number};
   triangles: () => number;
   settled: () => Promise<void>;
+  orthoHeight: () => number;
 }
 
 declare global {
@@ -659,6 +660,51 @@ test('projection toggle switches perspective/orthographic without losing the cam
   expect(Math.abs(after.target[1] - before.target[1])).toBeLessThan(0.01);
   await page.getByTestId('toggle-projection').click();
   await expect(page.getByTestId('axis-triad')).toHaveAttribute('data-projection', 'perspective');
+});
+
+test('wheel and Shift+middle zoom the model in orthographic mode', async ({page}) => {
+  await openWorkspace(page);
+  await page.getByTestId('toggle-projection').click();
+  await settled(page);
+  await page.waitForTimeout(300);
+  const box = (await page.getByTestId('assembly-canvas').boundingBox())!;
+  const centre = {x: box.x + box.width / 2, y: box.y + box.height / 2};
+  const extent = () => page.evaluate(() => window.__vulundViewer!.orthoHeight());
+  const start = await extent();
+
+  // Wheel zooms in: the visible orthographic height shrinks.
+  await page.mouse.move(centre.x, centre.y);
+  await page.mouse.wheel(0, -400);
+  await settled(page);
+  const zoomedIn = await extent();
+  expect(zoomedIn).toBeLessThan(start * 0.95);
+
+  // Wheel back out: the visible height grows again.
+  await page.mouse.wheel(0, 400);
+  await settled(page);
+  const zoomedOut = await extent();
+  expect(zoomedOut).toBeGreaterThan(zoomedIn * 1.02);
+
+  // Shift + middle drag must zoom the model, not just slide the eye.
+  await page.keyboard.down('Shift');
+  await page.mouse.move(centre.x, centre.y);
+  await page.mouse.down({button: 'middle'});
+  await page.mouse.move(centre.x, centre.y + 140, {steps: 12});
+  await page.mouse.up({button: 'middle'});
+  await page.keyboard.up('Shift');
+  await settled(page);
+  const afterDolly = await extent();
+  expect(Math.abs(afterDolly - zoomedOut)).toBeGreaterThan(zoomedOut * 0.02);
+
+  // In perspective the wheel still dollies the camera rather than the frustum.
+  await page.getByTestId('toggle-projection').click();
+  await settled(page);
+  const beforePerspective = await camera(page);
+  await page.mouse.move(centre.x, centre.y);
+  await page.mouse.wheel(0, -300);
+  await settled(page);
+  const afterPerspective = await camera(page);
+  expect(afterPerspective.distance).toBeLessThan(beforePerspective.distance);
 });
 
 test('display modes switch between shaded-with-edges, shaded and wireframe', async ({page}) => {
