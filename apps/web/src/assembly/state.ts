@@ -22,6 +22,7 @@ export type AssemblyAction =
   | {type: 'set-explosion'; value: number}
   | {type: 'reset-explosion'}
   | {type: 'toggle-visibility'; partId: string}
+  | {type: 'show'; partId: string}
   | {type: 'set-isolation'; partId: string | null};
 
 export const EXPLOSION_MAX = 1;
@@ -55,6 +56,14 @@ export function assemblyReducer(state: AssemblyState, action: AssemblyAction): A
         : [...state.hiddenPartIds, action.partId];
       return {...state, hiddenPartIds: hidden};
     }
+    case 'show':
+      // Show is an explicit reveal: clear both hiding and any isolation that
+      // would keep this part out of view.
+      return {
+        ...state,
+        hiddenPartIds: state.hiddenPartIds.filter((id) => id !== action.partId),
+        isolatedPartId: state.isolatedPartId === action.partId ? state.isolatedPartId : null,
+      };
     case 'set-isolation':
       // Toggling the same part clears isolation.
       return {...state, isolatedPartId: state.isolatedPartId === action.partId ? null : action.partId};

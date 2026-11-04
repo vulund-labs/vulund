@@ -168,6 +168,7 @@ export function App() {
               state={state}
               onSelect={selectPart}
               onToggleVisibility={(partId) => dispatch({type: 'toggle-visibility', partId})}
+              onShow={(partId) => dispatch({type: 'show', partId})}
               onIsolate={handleIsolate}
             />
           </section>

@@ -38,6 +38,8 @@ export function AssemblyViewer({state, onPick, onViewerReady, fitSignal, resetSi
   const rendererRef = useRef<AssemblyRenderer | null>(null);
   const [load, setLoad] = useState<LoadState>({status: 'loading'});
   const [canvasError, setCanvasError] = useState<string | null>(null);
+  const animationRef = useRef<number | null>(null);
+  const displayedExplosionRef = useRef(state.explosion);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -51,7 +53,11 @@ export function AssemblyViewer({state, onPick, onViewerReady, fitSignal, resetSi
     }
     rendererRef.current = renderer;
     renderer.resize();
-    const resize = () => renderer.resize();
+    renderer.requestRender();
+    // Only redraw on an actual size change; an idle viewer requests no frames.
+    const resize = () => {
+      if (renderer.resize()) renderer.requestRender();
+    };
     window.addEventListener('resize', resize);
 
     const controller = new AbortController();
@@ -83,12 +89,13 @@ export function AssemblyViewer({state, onPick, onViewerReady, fitSignal, resetSi
     return () => {
       controller.abort();
       window.removeEventListener('resize', resize);
-      rendererRef.current = null;
+      if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
+      animationRef.current = null;
+      renderer.dispose();
+      if (rendererRef.current === renderer) rendererRef.current = null;
     };
   }, [onViewerReady]);
 
-  const animationRef = useRef<number | null>(null);
-  const displayedExplosionRef = useRef(state.explosion);
 
   useEffect(() => {
     const renderer = rendererRef.current;

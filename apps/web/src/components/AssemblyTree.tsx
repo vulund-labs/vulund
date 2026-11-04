@@ -1,4 +1,4 @@
-import type {KeyboardEvent} from 'react';
+import {useState, type KeyboardEvent} from 'react';
 import {assemblyGroups, assemblyParts} from '../data/assembly';
 import type {AssemblyState} from '../assembly/state';
 
@@ -38,7 +38,14 @@ interface AssemblyTreeProps {
 export function AssemblyTree({state, onSelect, onToggleVisibility, onIsolate}: AssemblyTreeProps) {
   const rows = treeRows();
   const selectedId = state.selection.kind === 'part' ? state.selection.partId : rows[0].id;
+  // Keyboard focus follows the roving tab stop and can sit on a group row even
+  // though selecting a group selects its first child. Tracking it separately
+  // keeps repeated ArrowUp/ArrowLeft moving through group boundaries.
+  const [focusedId, setFocusedId] = useState(selectedId);
+  // If selection changes from elsewhere, move the tab stop with it.
   const selectedIndex = Math.max(0, rows.findIndex((row) => row.id === selectedId));
+  const focusedIndex = rows.findIndex((row) => row.id === focusedId);
+  const tabStopIndex = focusedIndex >= 0 ? focusedIndex : selectedIndex;
 
   function selectRow(row: TreeRow) {
     if (row.kind === 'assembly') onSelect({kind: 'assembly'});
@@ -49,28 +56,30 @@ export function AssemblyTree({state, onSelect, onToggleVisibility, onIsolate}: A
   function moveTo(index: number) {
     const next = rows[Math.min(rows.length - 1, Math.max(0, index))];
     selectRow(next);
+    setFocusedId(next.id);
     document.getElementById(`assembly-node-${next.id}`)?.focus();
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLUListElement>) {
-    const current = rows[selectedIndex];
+    const currentIndex = tabStopIndex;
+    const current = rows[currentIndex];
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault();
-        moveTo(selectedIndex + 1);
+        moveTo(currentIndex + 1);
         break;
       case 'ArrowUp':
         event.preventDefault();
-        moveTo(selectedIndex - 1);
+        moveTo(currentIndex - 1);
         break;
       case 'ArrowRight':
         event.preventDefault();
-        if (current.depth < 2) moveTo(selectedIndex + 1);
+        if (current.depth < 2) moveTo(currentIndex + 1);
         break;
       case 'ArrowLeft': {
         event.preventDefault();
         if (current.depth === 0) break;
-        let index = selectedIndex - 1;
+        let index = currentIndex - 1;
         while (index > 0 && rows[index].depth > current.depth - 1) index -= 1;
         moveTo(index);
         break;
@@ -118,8 +127,12 @@ export function AssemblyTree({state, onSelect, onToggleVisibility, onIsolate}: A
                   type="button"
                   id={`assembly-node-${row.id}`}
                   className={`tree-item kind-${row.kind}`}
-                  tabIndex={index === selectedIndex ? 0 : -1}
-                  onClick={() => selectRow(row)}
+                  tabIndex={index === tabStopIndex ? 0 : -1}
+                  onClick={() => {
+                    setFocusedId(row.id);
+                    selectRow(row);
+                  }}
+                  onFocus={() => setFocusedId(row.id)}
                 >
                   <span className={`kind-badge kind-${row.kind}`}>{row.kind === 'assembly' ? 'ASM' : row.kind === 'group' ? 'GRP' : 'PT'}</span>
                   <span className={`tree-name ${hidden ? 'is-hidden' : ''}`}>{row.name}</span>

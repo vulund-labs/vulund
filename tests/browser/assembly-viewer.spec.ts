@@ -172,6 +172,73 @@ test('isolate and visibility hide and restore component instances', async ({page
   await expect(page.getByTestId('parts-list-state-planet-gear-2')).toHaveText('Visible');
 });
 
+test('Show during isolation reveals a part instead of silently hiding it', async ({page}) => {
+  await openWorkspace(page);
+  const tree = page.getByRole('tree', {name: 'Assembly component tree'});
+  await page.locator('#assembly-node-sun-gear').click();
+  await tree.getByRole('button', {name: 'Isolate Sun gear'}).click();
+  await expect(page.getByTestId('viewer-selection')).toContainText('1 of 9 parts visible');
+  await expect(page.getByTestId('parts-list-state-ring-gear')).toHaveText('Hidden by isolation');
+
+  // Show Ring gear while Sun gear is isolated must actually reveal it.
+  await page.getByRole('row', {name: /Ring gear/}).getByRole('button', {name: 'Show Ring gear'}).click();
+  await expect(page.getByTestId('parts-list-state-ring-gear')).toHaveText('Visible');
+  await expect(page.getByTestId('viewport-part-ring-gear')).toBeVisible();
+  await expect(page.getByTestId('viewer-selection')).toContainText('9 of 9 parts visible');
+
+  // And a hidden part can be shown again from the list.
+  await tree.getByRole('button', {name: 'Hide Planet pin 1'}).click();
+  await expect(page.getByTestId('parts-list-state-planet-pin-1')).toHaveText('Hidden');
+  await page.getByRole('row', {name: /Planet pin 1/}).getByRole('button', {name: 'Show Planet pin 1'}).click();
+  await expect(page.getByTestId('parts-list-state-planet-pin-1')).toHaveText('Visible');
+});
+
+test('arrow keys traverse group boundaries upward and leftward', async ({page}) => {
+  await openWorkspace(page);
+  await page.locator('#assembly-node-carrier-plate').click();
+  await expect(page.getByTestId('selection-name')).toHaveText('Carrier plate');
+
+  // ArrowUp lands on the "Carrier plate" group without losing focus there.
+  await page.keyboard.press('ArrowUp');
+  await expect(page.locator('#assembly-node-group-carrier')).toBeFocused();
+  // A second ArrowUp must leave that group instead of sticking on it.
+  await page.keyboard.press('ArrowUp');
+  await expect(page.locator('#assembly-node-asm-planetary')).toBeFocused();
+  await expect(page.getByTestId('selection-assembly')).toBeVisible();
+
+  // From a part, ArrowLeft reaches its group, then the assembly.
+  await page.locator('#assembly-node-planet-pin-1').click();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('#assembly-node-group-pins')).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('#assembly-node-asm-planetary')).toBeFocused();
+
+  // The roving tab stop stays single.
+  await expect(page.locator('.tree-item[tabindex="0"]')).toHaveCount(1);
+});
+
+test('an idle viewer stops requesting animation frames', async ({page}) => {
+  await openWorkspace(page);
+  await page.waitForTimeout(400);
+  const frames = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        let count = 0;
+        const original = window.requestAnimationFrame.bind(window);
+        const counted = (callback: FrameRequestCallback) => {
+          count += 1;
+          return original(callback);
+        };
+        window.requestAnimationFrame = counted;
+        setTimeout(() => {
+          window.requestAnimationFrame = original;
+          resolve(count);
+        }, 500);
+      }),
+  );
+  expect(frames).toBe(0);
+});
+
 test('keyboard navigation selects assembly nodes and the chat dock collapses', async ({page}) => {
   await openWorkspace(page);
   const tree = page.getByRole('tree', {name: 'Assembly component tree'});

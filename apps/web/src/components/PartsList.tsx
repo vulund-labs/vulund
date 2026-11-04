@@ -6,6 +6,7 @@ interface PartsListProps {
   state: AssemblyState;
   onSelect: (partId: string) => void;
   onToggleVisibility: (partId: string) => void;
+  onShow: (partId: string) => void;
   onIsolate: (partId: string) => void;
 }
 
@@ -18,7 +19,7 @@ const CATEGORY_LABEL: Record<string, string> = {
 };
 
 /** List view: every part instance as a row, sharing the same selection state. */
-export function PartsList({state, onSelect, onToggleVisibility, onIsolate}: PartsListProps) {
+export function PartsList({state, onSelect, onToggleVisibility, onShow, onIsolate}: PartsListProps) {
   const selectedId = state.selection.kind === 'part' ? state.selection.partId : null;
   return (
     <section className="parts-list" aria-labelledby="parts-list-heading">
@@ -40,6 +41,7 @@ export function PartsList({state, onSelect, onToggleVisibility, onIsolate}: Part
           {assemblyParts.map((part, index) => {
             const selected = selectedId === part.id;
             const visible = isVisible(state, part.id);
+            const hidden = state.hiddenPartIds.includes(part.id);
             const isolated = state.isolatedPartId === part.id;
             const quantity = assemblyParts.filter((candidate) => candidate.nodeName.startsWith(part.category === 'planet' ? 'planet_gear' : part.category === 'pin' ? 'planet_pin' : 'never')).length;
             return (
@@ -59,7 +61,7 @@ export function PartsList({state, onSelect, onToggleVisibility, onIsolate}: Part
                 <td>{CATEGORY_LABEL[part.category]}</td>
                 <td>{part.category === 'planet' || part.category === 'pin' ? `1 of ${quantity}` : '1'}</td>
                 <td data-testid={`parts-list-state-${part.id}`}>
-                  {!visible ? 'Hidden' : isolated ? 'Isolated' : 'Visible'}
+                  {hidden ? 'Hidden' : isolated ? 'Isolated' : visible ? 'Visible' : 'Hidden by isolation'}
                 </td>
                 <td className="row-actions">
                   <button
@@ -67,7 +69,9 @@ export function PartsList({state, onSelect, onToggleVisibility, onIsolate}: Part
                     className="icon-toggle"
                     aria-pressed={!visible}
                     aria-label={`${visible ? 'Hide' : 'Show'} ${part.name}`}
-                    onClick={() => onToggleVisibility(part.id)}
+                    // Show always reveals the part: it clears explicit hiding and
+                    // isolation, so the label can never mask a part it just hid.
+                    onClick={() => (visible ? onToggleVisibility(part.id) : onShow(part.id))}
                   >
                     {visible ? '◉' : '◌'}
                   </button>

@@ -177,6 +177,8 @@ export class AssemblyRenderer {
   private camera: Camera = {yaw: 0.7, pitch: 0.55, distance: 1, target: [0, 0, 0]};
   private defaultCamera: Camera | null = null;
   private frameRequested = false;
+  private pendingFrame: number | null = null;
+  private disposed = false;
   private parts: RenderPart[] = [];
 
   constructor(canvas: HTMLCanvasElement) {
@@ -318,15 +320,15 @@ export class AssemblyRenderer {
     this.requestRender();
   }
 
-  resize(): void {
+  /** Resizes the drawing buffer only when it actually changed; callers decide when to redraw. */
+  resize(): boolean {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const width = Math.max(1, Math.round(this.canvas.clientWidth * dpr));
     const height = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
-    if (this.canvas.width !== width || this.canvas.height !== height) {
-      this.canvas.width = width;
-      this.canvas.height = height;
-    }
-    this.requestRender();
+    if (this.canvas.width === width && this.canvas.height === height) return false;
+    this.canvas.width = width;
+    this.canvas.height = height;
+    return true;
   }
 
   /** Returns the part id under a client-space point, or null. */
@@ -389,12 +391,33 @@ export class AssemblyRenderer {
   }
 
   requestRender(): void {
-    if (this.frameRequested) return;
+    if (this.frameRequested || this.disposed) return;
     this.frameRequested = true;
-    requestAnimationFrame(() => {
+    this.pendingFrame = requestAnimationFrame(() => {
       this.frameRequested = false;
+      this.pendingFrame = null;
       this.draw();
     });
+  }
+
+  /** Cancels pending frames and releases GPU resources; the renderer is unusable afterwards. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.pendingFrame !== null) cancelAnimationFrame(this.pendingFrame);
+    this.pendingFrame = null;
+    this.frameRequested = false;
+    const gl = this.gl;
+    for (const gpu of this.gpu.values()) {
+      gl.deleteBuffer(gpu.positionBuffer);
+      gl.deleteBuffer(gpu.normalBuffer);
+      gl.deleteBuffer(gpu.indexBuffer);
+    }
+    this.gpu.clear();
+    this.parts = [];
+    gl.deleteProgram(this.program);
+    // Deliberately no loseContext(): the canvas is shared across StrictMode
+    // remounts, so forcing context loss would break the live renderer.
   }
 
 
@@ -437,6 +460,7 @@ export class AssemblyRenderer {
   }
 
   private draw(): void {
+    if (this.disposed) return;
     const gl = this.gl;
     this.resize();
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
