@@ -217,6 +217,33 @@ test('arrow keys traverse group boundaries upward and leftward', async ({page}) 
   await expect(page.locator('.tree-item[tabindex="0"]')).toHaveCount(1);
 });
 
+test('row visibility and isolate buttons activate with Enter and Space', async ({page}) => {
+  await openWorkspace(page);
+  const tree = page.getByRole('tree', {name: 'Assembly component tree'});
+  await page.locator('#assembly-node-ring-gear').click();
+  await expectSharedSelection(page, 'Ring gear');
+
+  // Enter on the row's Hide button must hide the part, not just re-select it.
+  const hide = tree.getByRole('button', {name: 'Hide Ring gear'});
+  await hide.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('parts-list-state-ring-gear')).toHaveText('Hidden');
+  await expect(page.getByTestId('viewport-part-ring-gear')).toHaveCount(0);
+  await expectSharedSelection(page, 'Ring gear');
+
+  // Space on the Isolate button isolates the part.
+  const show = tree.getByRole('button', {name: 'Show Ring gear'});
+  await show.focus();
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('parts-list-state-ring-gear')).toHaveText('Visible');
+
+  const isolate = tree.getByRole('button', {name: 'Isolate Ring gear'});
+  await isolate.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('viewer-selection')).toContainText('1 of 9 parts visible');
+  await expect(page.getByTestId('parts-list-state-ring-gear')).toHaveText('Isolated');
+});
+
 test('an idle viewer stops requesting animation frames', async ({page}) => {
   await openWorkspace(page);
   await page.waitForTimeout(400);

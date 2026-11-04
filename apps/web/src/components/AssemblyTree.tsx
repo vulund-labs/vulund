@@ -94,6 +94,11 @@ export function AssemblyTree({state, onSelect, onToggleVisibility, onIsolate}: A
         break;
       case 'Enter':
       case ' ':
+        // Only the node button uses the tree's activation keys; the row's
+        // visibility/isolate buttons must keep their native activation.
+        if (event.target !== event.currentTarget && (event.target as HTMLElement).closest('.icon-toggle')) {
+          break;
+        }
         event.preventDefault();
         selectRow(current);
         break;
