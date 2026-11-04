@@ -12,10 +12,7 @@ interface CapabilityStatusProps {
 export function CapabilityStatus({result, onRetry}: CapabilityStatusProps) {
   return (
     <section className="panel capability-panel" aria-labelledby="capability-heading">
-      <div className="panel-heading">
-        <h2 id="capability-heading">Capability status</h2>
-        <p className="eyebrow">Live API contract</p>
-      </div>
+      <h2 className="visually-hidden" id="capability-heading">Capability status</h2>
       <div className="api-card" aria-live="polite">
         <div className="api-status-row">
           <span

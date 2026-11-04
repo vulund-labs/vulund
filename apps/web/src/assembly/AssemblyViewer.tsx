@@ -1,20 +1,19 @@
 import {useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent} from 'react';
+import * as THREE from 'three';
 import {DEMO_ASSET, assemblyParts} from '../data/assembly';
-import {loadDemoModel, type LoadedModel} from './glb';
-import {AssemblyRenderer} from './renderer';
+import {AssemblyScene, type RendererStats} from './scene';
 import type {AssemblyState} from './state';
 
 interface ViewerProps {
   state: AssemblyState;
   onPick: (partId: string | null) => void;
   onViewerReady: (ready: boolean) => void;
-  fitSignal: number;
-  resetSignal: number;
+  onDisplayMode?: never;
 }
 
-type LoadState = {status: 'loading'} | {status: 'ready'; model: LoadedModel} | {status: 'error'; message: string};
+type LoadState = {status: 'loading'} | {status: 'ready'} | {status: 'error'; message: string};
 
-/** Distance in metres at slider = 1, scaled per part by its authored direction. */
+/** Explosion offset in world metres at slider = 1, per part. */
 export function explodeOffset(state: AssemblyState, partId: string): [number, number, number] {
   if (state.mode !== 'exploded') return [0, 0, 0];
   const part = assemblyParts.find((candidate) => candidate.id === partId);
@@ -29,218 +28,255 @@ export function isVisible(state: AssemblyState, partId: string): boolean {
   return true;
 }
 
+interface ViewerHook {
+  screenPointFor: (partId: string) => {x: number; y: number} | null;
+  pickAt: (x: number, y: number) => string | null;
+  camera: () => {position: [number, number, number]; target: [number, number, number]; distance: number};
+  stats: () => RendererStats;
+  triangles: () => number;
+  settled: () => Promise<void>;
+}
+
 /**
- * WebGL assembly canvas. Pointer picks select a part instance; keyboard users
- * reach the same selection through the visible-part list that mirrors the canvas.
+ * CAD-style viewport. Three.js draws shaded parts with cached edges, the shared
+ * reducer owns selection/visibility/explosion, and camera-controls owns the
+ * camera so standard views and fit can animate smoothly.
  */
-export function AssemblyViewer({state, onPick, onViewerReady, fitSignal, resetSignal}: ViewerProps) {
+export function AssemblyViewer({state, onPick, onViewerReady}: ViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const rendererRef = useRef<AssemblyRenderer | null>(null);
+  const sceneRef = useRef<AssemblyScene | null>(null);
   const [load, setLoad] = useState<LoadState>({status: 'loading'});
-  const [canvasError, setCanvasError] = useState<string | null>(null);
-  const animationRef = useRef<number | null>(null);
-  const displayedExplosionRef = useRef(state.explosion);
+  const [error, setError] = useState<string | null>(null);
+  const [stats, setStats] = useState<RendererStats | null>(null);
+  const [triangles, setTriangles] = useState(0);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    let renderer: AssemblyRenderer;
+    let scene: AssemblyScene;
     try {
-      renderer = new AssemblyRenderer(canvas);
-    } catch (error) {
-      setCanvasError(error instanceof Error ? error.message : 'WebGL could not start');
+      scene = new AssemblyScene(canvas);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'WebGL could not start');
       return;
     }
-    rendererRef.current = renderer;
-    renderer.resize();
-    renderer.requestRender();
-    // Only redraw on an actual size change; an idle viewer requests no frames.
-    const resize = () => {
-      if (renderer.resize()) renderer.requestRender();
-    };
-    window.addEventListener('resize', resize);
+    sceneRef.current = scene;
+    scene.resize();
 
-    const controller = new AbortController();
-    loadDemoModel(DEMO_ASSET.url, controller.signal)
-      .then((model) => {
-        if (controller.signal.aborted) return;
-        const known = new Set(assemblyParts.map((part) => part.nodeName));
-        const missing = [...known].filter((name) => !model.parts.some((part) => part.nodeName === name));
-        if (missing.length) {
-          throw new Error(`Demo mesh is missing expected components: ${missing.join(', ')}`);
-        }
-        // Animations in the asset are intentionally never started; transforms
-        // stay at the node rest values that were captured on load.
-        renderer.setGeometry(
-          assemblyParts.map((part) => ({
-            id: part.id,
-            geometry: model.parts.find((candidate) => candidate.nodeName === part.nodeName)!,
-          })),
-        );
-        setLoad({status: 'ready', model});
+    const resize = () => scene.resize();
+    window.addEventListener('resize', resize);
+    const observer = new ResizeObserver(resize);
+    observer.observe(canvas);
+
+    // Modifiers must be read before camera-controls' own native pointerdown
+    // handler starts the drag, so listen in the capture phase.
+    const syncModifiers = (event: Event) => {
+      const source = event as {ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean};
+      scene.setModifiers(source);
+    };
+    const clearModifiers = () => scene.setModifiers({});
+    canvas.addEventListener('pointerdown', syncModifiers, {capture: true});
+    canvas.addEventListener('pointermove', syncModifiers, {capture: true});
+    window.addEventListener('keydown', syncModifiers, {capture: true});
+    window.addEventListener('keyup', syncModifiers, {capture: true});
+    // Pointer moves outside the canvas (e.g. over a scrollbar) still need the
+    // current modifier state to match the drag that started on the canvas.
+    window.addEventListener('pointermove', syncModifiers, {capture: true});
+    window.addEventListener('blur', clearModifiers);
+
+    let cancelled = false;
+    scene
+      .load(
+        assemblyParts.map((part) => ({id: part.id, nodeName: part.nodeName})),
+        DEMO_ASSET.url,
+      )
+      .then(async () => {
+        if (cancelled) return;
+        setLoad({status: 'ready'});
+        setTriangles(scene.getTriangleCount());
         onViewerReady(true);
+        await scene.fit({visibleIds: assemblyParts.map((part) => part.id), animate: false});
+        setStats(scene.getStats());
       })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        setLoad({status: 'error', message: error instanceof Error ? error.message : 'The demo mesh failed to load'});
+      .catch((cause: unknown) => {
+        if (cancelled) return;
+        setLoad({status: 'error', message: cause instanceof Error ? cause.message : 'The demo mesh failed to load'});
         onViewerReady(false);
       });
 
     return () => {
-      controller.abort();
+      cancelled = true;
+      clearModifiers();
+      observer.disconnect();
       window.removeEventListener('resize', resize);
-      if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
-      animationRef.current = null;
-      renderer.dispose();
-      if (rendererRef.current === renderer) rendererRef.current = null;
+      canvas.removeEventListener('pointerdown', syncModifiers, {capture: true});
+      canvas.removeEventListener('pointermove', syncModifiers, {capture: true});
+      window.removeEventListener('keydown', syncModifiers, {capture: true});
+      window.removeEventListener('keyup', syncModifiers, {capture: true});
+      window.removeEventListener('pointermove', syncModifiers, {capture: true});
+      window.removeEventListener('blur', clearModifiers);
+      scene.dispose();
+      if (sceneRef.current === scene) sceneRef.current = null;
     };
   }, [onViewerReady]);
 
+  const visibleParts = useMemo(() => assemblyParts.filter((part) => isVisible(state, part.id)), [state]);
 
+  // Selection, visibility and explosion come from the shared reducer.
   useEffect(() => {
-    const renderer = rendererRef.current;
-    if (!renderer || load.status !== 'ready') return;
+    const scene = sceneRef.current;
+    if (!scene || load.status !== 'ready') return;
     const selectedId = state.selection.kind === 'part' ? state.selection.partId : null;
-    const geometryFor = (nodeName: string) =>
-      load.model.parts.find((candidate) => candidate.nodeName === nodeName)!;
-    const emit = (explosion: number) =>
-      renderer.setParts(
-        assemblyParts.map((part) => ({
-          id: part.id,
-          geometry: geometryFor(part.nodeName),
-          offset: explodeOffset({...state, explosion}, part.id),
-          visible: isVisible(state, part.id),
-          selected: selectedId === part.id,
-          dimmed: selectedId !== null && selectedId !== part.id,
-        })),
-      );
-
-    if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
-    animationRef.current = null;
-
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    const target = state.mode === 'exploded' ? state.explosion : 0;
-    const start = displayedExplosionRef.current;
-
-    // Explosion tweens so the slider reads as reversible motion; reduced-motion
-    // users get the final transform directly.
-    if (reducedMotion || Math.abs(start - target) < 0.001) {
-      displayedExplosionRef.current = target;
-      emit(target);
-      return;
-    }
-
-    const startedAt = performance.now();
-    const duration = 220;
-    const step = (now: number) => {
-      const t = Math.min(1, (now - startedAt) / duration);
-      const eased = t * t * (3 - 2 * t);
-      const value = start + (target - start) * eased;
-      displayedExplosionRef.current = value;
-      emit(value);
-      if (t < 1) {
-        animationRef.current = requestAnimationFrame(step);
-      } else {
-        displayedExplosionRef.current = target;
-        animationRef.current = null;
-      }
-    };
-    animationRef.current = requestAnimationFrame(step);
-    return () => {
-      if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
-      animationRef.current = null;
-    };
-  }, [state, load]);
+    const offsets = new Map<string, THREE.Vector3>(
+      assemblyParts.map((part) => [part.id, new THREE.Vector3(...explodeOffset(state, part.id))]),
+    );
+    scene.setParts(
+      assemblyParts.map((part) => ({
+        id: part.id,
+        offset: explodeOffset(state, part.id),
+        visible: isVisible(state, part.id),
+        selected: selectedId === part.id,
+        dimmed: selectedId !== null && selectedId !== part.id,
+      })),
+      offsets,
+    );
+    setStats(scene.getStats());
+  }, [state, load.status]);
 
   useEffect(() => {
     if (load.status !== 'ready') return;
-    rendererRef.current?.fit({partId: state.isolatedPartId ?? undefined});
-  }, [fitSignal, load.status, state.isolatedPartId]);
+    sceneRef.current?.setDisplay(state.display);
+    setStats(sceneRef.current?.getStats() ?? null);
+  }, [state.display, load.status]);
 
   useEffect(() => {
-    if (resetSignal === 0) return;
-    rendererRef.current?.resetView();
-  }, [resetSignal]);
+    if (load.status !== 'ready') return;
+    sceneRef.current?.setProjection(state.projection);
+  }, [state.projection, load.status]);
 
-  // Dev/test-only hook: lets Playwright click real projected geometry instead
-  // of guessing pixels. Never installed without ?e2e=1.
+  // Fit only once the state change has reached the scene, so exploded parts are
+  // framed in their new positions rather than the previous frame's.
+  useEffect(() => {
+    if (load.status !== 'ready' || state.fitRequest === 0) return;
+    const frame = requestAnimationFrame(() => {
+      void sceneRef.current?.fit({visibleIds: visibleParts.map((part) => part.id)});
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [state.fitRequest, load.status, visibleParts]);
+
+  useEffect(() => {
+    if (load.status !== 'ready' || state.resetViewRequest === 0) return;
+    void Promise.resolve(sceneRef.current?.fit({visibleIds: visibleParts.map((part) => part.id)}))
+      .then(() => sceneRef.current?.setStandardView('iso'));
+  }, [state.resetViewRequest, load.status, visibleParts]);
+
+  useEffect(() => {
+    if (load.status !== 'ready' || !state.viewRequest) return;
+    void sceneRef.current?.setStandardView(state.viewRequest.view);
+  }, [state.viewRequest, load.status]);
+
+  // Dev/test-only hook; absent unless the page is opened with ?e2e=1.
   useEffect(() => {
     if (load.status !== 'ready') return;
     if (!new URLSearchParams(window.location.search).has('e2e')) return;
-    const viewer = rendererRef.current;
-    if (!viewer) return;
-    (window as unknown as {__vulundViewer?: unknown}).__vulundViewer = {
-      screenPointFor: (partId: string) => viewer.screenPointFor(partId),
-      pickAt: (x: number, y: number) => viewer.pick(x, y),
-      camera: () => viewer.getCamera(),
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const hook: ViewerHook = {
+      screenPointFor: () => null,
+      pickAt: (x, y) => scene.pick(x, y),
+      camera: () => scene.getCameraSnapshot(),
+      stats: () => scene.getStats(),
+      triangles: () => scene.getTriangleCount(),
+      settled: async () => {
+        await new Promise<void>((resolve) => {
+          let last = -1;
+          let stable = 0;
+          const tick = () => {
+            const frames = scene.getStats().frames;
+            if (frames === last) stable += 1;
+            else {
+              stable = 0;
+              last = frames;
+            }
+            if (stable >= 3) resolve();
+            else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+      },
     };
+    (window as unknown as {__vulundViewer?: ViewerHook}).__vulundViewer = hook;
     return () => {
-      delete (window as unknown as {__vulundViewer?: unknown}).__vulundViewer;
+      delete (window as unknown as {__vulundViewer?: ViewerHook}).__vulundViewer;
     };
   }, [load.status]);
 
-  const visibleParts = useMemo(
-    () => assemblyParts.filter((part) => isVisible(state, part.id)),
-    [state],
-  );
+  useEffect(() => {
+    if (load.status !== 'ready') return;
+    const hook = (window as unknown as {__vulundViewer?: ViewerHook}).__vulundViewer;
+    const scene = sceneRef.current;
+    if (hook && scene) hook.screenPointFor = (partId: string) => scene.screenPointFor(partId);
+  }, [load.status]);
 
-  const pointer = useRef<{active: boolean; x: number; y: number; moved: boolean}>({
-    active: false,
-    x: 0,
-    y: 0,
-    moved: false,
-  });
+  const drag = useRef<{id: number; button: number; x: number; y: number; moved: boolean} | null>(null);
+  const middleMoved = useRef(false);
 
   function handlePointerDown(event: PointerEvent<HTMLCanvasElement>) {
-    if (event.button !== 0) return;
-    pointer.current = {active: true, x: event.clientX, y: event.clientY, moved: false};
-    event.currentTarget.setPointerCapture(event.pointerId);
+    if (event.button === 0) {
+      drag.current = {id: event.pointerId, button: 0, x: event.clientX, y: event.clientY, moved: false};
+    } else if (event.button === 1) {
+      middleMoved.current = false;
+    }
+    if (event.button === 1) event.preventDefault();
   }
 
   function handlePointerMove(event: PointerEvent<HTMLCanvasElement>) {
-    const current = pointer.current;
-    if (!current.active || !rendererRef.current) return;
-    const dx = event.clientX - current.x;
-    const dy = event.clientY - current.y;
-    if (Math.abs(dx) + Math.abs(dy) > 2) current.moved = true;
-    rendererRef.current.orbit(dx * 0.008, -dy * 0.008);
-    current.x = event.clientX;
-    current.y = event.clientY;
+    if (event.button === 1) middleMoved.current = true;
+    const current = drag.current;
+    if (!current || current.id !== event.pointerId) return;
+    if (Math.abs(event.clientX - current.x) + Math.abs(event.clientY - current.y) > 3) current.moved = true;
   }
 
   function handlePointerUp(event: PointerEvent<HTMLCanvasElement>) {
-    const current = pointer.current;
-    pointer.current.active = false;
-    if (current.moved) return;
-    onPick(rendererRef.current?.pick(event.clientX, event.clientY) ?? null);
+    const current = drag.current;
+    drag.current = null;
+    if (!current || current.id !== event.pointerId || current.moved) return;
+    onPick(sceneRef.current?.pick(event.clientX, event.clientY) ?? null);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLCanvasElement>) {
-    if (!rendererRef.current) return;
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const controls = scene.cameraControls;
     switch (event.key) {
       case 'ArrowLeft':
-        rendererRef.current.orbit(-0.12, 0);
+        void controls.rotate(-0.18, 0, false);
         event.preventDefault();
         break;
       case 'ArrowRight':
-        rendererRef.current.orbit(0.12, 0);
+        void controls.rotate(0.18, 0, false);
         event.preventDefault();
         break;
       case 'ArrowUp':
-        rendererRef.current.orbit(0, 0.08);
+        void controls.rotate(0, 0.14, false);
         event.preventDefault();
         break;
       case 'ArrowDown':
-        rendererRef.current.orbit(0, -0.08);
+        void controls.rotate(0, -0.14, false);
         event.preventDefault();
         break;
       case '+':
       case '=':
-        rendererRef.current.zoom(0.9);
+        void controls.dolly(0.85, false);
         event.preventDefault();
         break;
       case '-':
-        rendererRef.current.zoom(1.1);
+        void controls.dolly(1.18, false);
+        event.preventDefault();
+        break;
+      case 'f':
+      case 'F':
+        void scene.fit({visibleIds: visibleParts.map((part) => part.id)});
         event.preventDefault();
         break;
       default:
@@ -249,43 +285,61 @@ export function AssemblyViewer({state, onPick, onViewerReady, fitSignal, resetSi
   }
 
   const selectedId = state.selection.kind === 'part' ? state.selection.partId : null;
+  const selectedName = selectedId ? assemblyParts.find((part) => part.id === selectedId)?.name : null;
 
   return (
-    <div className="viewer-frame" data-testid="viewer-frame" data-mode={state.mode}>
+    <div className="viewport" data-testid="viewer-frame" data-mode={state.mode} data-display={state.display}>
       <canvas
         ref={canvasRef}
-        className="viewer-canvas"
+        className="viewport-canvas"
         data-testid="assembly-canvas"
         tabIndex={0}
         role="img"
-        aria-label={`Assembly viewport, ${state.mode} view, ${visibleParts.length} visible parts. Use the parts list to select a component; arrows orbit and plus or minus zoom.`}
+        aria-label={`Assembly viewport, ${state.mode} view, ${visibleParts.length} visible parts. Left click selects a component; middle drag orbits; Ctrl or Cmd middle drag pans; Shift middle drag dollies; wheel zooms.`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onWheel={(event) => {
-          event.preventDefault();
-          rendererRef.current?.zoom(event.deltaY > 0 ? 1.08 : 0.92);
-        }}
+        onPointerLeave={() => (drag.current = null)}
         onKeyDown={handleKeyDown}
       />
+
+      <div className="viewport-hud viewport-hud-top" data-testid="viewport-hud">
+        <span className="hud-badge" data-testid="viewport-mode">
+          {state.mode === 'exploded' ? `Exploded ${Math.round(state.explosion * 100)}%` : state.mode === 'list' ? 'List preview' : 'Assembled'}
+        </span>
+        <span className="hud-badge muted">{state.display === 'shaded-edges' ? 'Shaded + edges' : state.display === 'shaded' ? 'Shaded' : 'Wireframe'}</span>
+        <span className="hud-badge muted">{state.projection === 'perspective' ? 'Perspective' : 'Orthographic'}</span>
+        {stats ? (
+          <span className="hud-badge muted" data-testid="viewport-stats">
+            {triangles.toLocaleString()} tris · {stats.drawCalls} draws
+          </span>
+        ) : null}
+      </div>
+
+      <AxisTriad projection={state.projection} />
+
+      <div className="viewport-hud viewport-hud-bottom">
+        <span className="hud-hint">MMB orbit · Ctrl+MMB pan · Shift+MMB dolly · wheel zoom · LMB select · F fit</span>
+      </div>
+
       {load.status === 'loading' ? <p className="viewer-notice">Loading demo mesh…</p> : null}
       {load.status === 'error' ? (
         <p className="viewer-notice viewer-error" role="alert" data-testid="viewer-error">
           {load.message}
         </p>
       ) : null}
-      {canvasError ? (
+      {error ? (
         <p className="viewer-notice viewer-error" role="alert">
-          {canvasError} The parts list and tree still work.
+          {error} The tree and parts grid still work.
         </p>
       ) : null}
       {load.status === 'ready' ? (
-        <div className="viewer-badge">
-          <span>Demo mesh · 9 components</span>
-          <span>Animations stopped</span>
+        <div className="viewport-badge" aria-hidden="true">
+          DEMO MESH · ANIMATIONS STOPPED
         </div>
       ) : null}
-      <ul className="viewer-mirror" aria-label="Parts visible in the viewport">
+
+      <ul className="viewport-mirror" aria-label="Parts visible in the viewport">
         {visibleParts.map((part) => (
           <li key={part.id}>
             <button
@@ -300,6 +354,25 @@ export function AssemblyViewer({state, onPick, onViewerReady, fitSignal, resetSi
           </li>
         ))}
       </ul>
+      {selectedName ? <span className="visually-hidden" data-testid="viewport-selected-name">{selectedName}</span> : null}
+    </div>
+  );
+}
+
+/** Small orthographic axis triad that follows the main camera orientation. */
+function AxisTriad({projection}: {projection: 'perspective' | 'orthographic'}) {
+  const axes: Array<{label: string; transform: string; className: string}> = [
+    {label: 'X', transform: 'translate(26px, 26px)', className: 'axis-x'},
+    {label: 'Y', transform: 'translate(14px, 8px)', className: 'axis-y'},
+    {label: 'Z', transform: 'translate(6px, 34px)', className: 'axis-z'},
+  ];
+  return (
+    <div className="axis-triad" aria-hidden="true" data-testid="axis-triad" data-projection={projection}>
+      {axes.map((axis) => (
+        <span key={axis.label} className={`axis-label ${axis.className}`} style={{transform: axis.transform}}>
+          {axis.label}
+        </span>
+      ))}
     </div>
   );
 }

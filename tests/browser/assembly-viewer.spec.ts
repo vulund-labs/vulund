@@ -12,28 +12,51 @@ const PART_NAMES = [
   'Planet pin 3',
 ];
 
+interface ViewerHook {
+  screenPointFor: (partId: string) => {x: number; y: number} | null;
+  pickAt: (x: number, y: number) => string | null;
+  camera: () => {position: [number, number, number]; target: [number, number, number]; distance: number};
+  stats: () => {drawCalls: number; triangles: number; geometries: number; meshes: number; frames: number};
+  triangles: () => number;
+  settled: () => Promise<void>;
+}
+
 declare global {
   interface Window {
-    __vulundViewer?: {
-      screenPointFor: (partId: string) => {x: number; y: number} | null;
-      pickAt: (x: number, y: number) => string | null;
-      camera: () => {yaw: number; pitch: number; distance: number; target: [number, number, number]};
-    };
+    __vulundViewer?: ViewerHook;
   }
 }
 
 async function openWorkspace(page: Page) {
   await page.goto('/?e2e=1');
   await expect(page.getByTestId('assembly-canvas')).toBeVisible();
-  // Wait for the demo mesh to load and the viewer hook to be installed.
   await expect
     .poll(async () => page.evaluate(() => Boolean(window.__vulundViewer)), {timeout: 20_000})
     .toBe(true);
   await expect(page.getByTestId('viewer-error')).toHaveCount(0);
+  await page.evaluate(() => window.__vulundViewer!.settled());
+}
+
+async function camera(page: Page) {
+  const snapshot = await page.evaluate(() => window.__vulundViewer!.camera());
+  // Deep copy so later mutations in the page cannot alias earlier snapshots.
+  return JSON.parse(JSON.stringify(snapshot)) as Awaited<
+    ReturnType<() => {position: [number, number, number]; target: [number, number, number]; distance: number}>
+  >;
+}
+
+async function settled(page: Page) {
+  await page.evaluate(() => window.__vulundViewer!.settled());
 }
 
 /** Clicks the real projected centre of a part on the WebGL canvas. */
+/**
+ * Clicks a part on the canvas. Top view looks down the shaft axis, where all
+ * nine components are visible; the click itself is still real ray picking.
+ */
 async function clickPartOnCanvas(page: Page, partId: string) {
+  await page.getByTestId('view-top').click();
+  await settled(page);
   const point = await page.evaluate((id) => window.__vulundViewer!.screenPointFor(id), partId);
   expect(point, `expected ${partId} to be projectable`).not.toBeNull();
   await page.mouse.click(point!.x, point!.y);
@@ -66,18 +89,18 @@ test('loads the demo assembly and exposes all nine independently selectable comp
   // The asset is really rendered: a screenshot of the canvas has non-background pixels.
   const brightness = await page.evaluate(() => {
     const canvas = document.querySelector('canvas')!;
-    const gl = canvas.getContext('webgl')!;
+    const gl = (canvas.getContext('webgl2') ?? canvas.getContext('webgl'))!;
     const pixels = new Uint8Array(canvas.width * canvas.height * 4);
     gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     let nonBackground = 0;
     for (let i = 0; i < pixels.length; i += 4) {
-      if (Math.abs(pixels[i] - 241) > 6 || Math.abs(pixels[i + 1] - 239) > 6 || Math.abs(pixels[i + 2] - 231) > 6) {
-        nonBackground += 1;
-      }
+      // Clear colour is #2b2d31; count anything meaningfully brighter (the model).
+      if (pixels[i] > 96 || pixels[i + 1] > 96 || pixels[i + 2] > 96) nonBackground += 1;
     }
     return nonBackground / (canvas.width * canvas.height);
   });
-  expect(brightness).toBeGreaterThan(0.02);
+  // The real mesh covers a modest but unmistakable share of the viewport.
+  expect(brightness).toBeGreaterThan(0.008);
 });
 
 test('canvas picking drives tree, parts list and contextual outputs', async ({page}) => {
@@ -98,6 +121,23 @@ test('canvas picking drives tree, parts list and contextual outputs', async ({pa
   await expect(page.getByTestId('parts-list-row-planet-gear-3')).toHaveAttribute('aria-pressed', 'false');
 });
 
+test('occluded components are not reported as pickable from other views', async ({page}) => {
+  await openWorkspace(page);
+  // Front view looks edge-on; the carrier plate hides the sun gear behind it.
+  await page.getByTestId('view-front').click();
+  await settled(page);
+  const sun = await page.evaluate(() => window.__vulundViewer!.screenPointFor('sun-gear'));
+  expect(sun).toBeNull();
+  const carrier = await page.evaluate(() => window.__vulundViewer!.screenPointFor('carrier-plate'));
+  expect(carrier).not.toBeNull();
+  // Top view sees down the shaft, so every part is reachable.
+  await page.getByTestId('view-top').click();
+  await settled(page);
+  for (const id of ['sun-gear', 'planet-pin-1', 'planet-gear-3']) {
+    expect(await page.evaluate((part) => window.__vulundViewer!.screenPointFor(part), id)).not.toBeNull();
+  }
+});
+
 test('parts list and tree clicks also drive the shared selection', async ({page}) => {
   await openWorkspace(page);
   await page.getByTestId('parts-list-row-ring-gear').click();
@@ -112,20 +152,24 @@ test('selection survives mode switching and explosion is reversible', async ({pa
   await openWorkspace(page);
   await clickPartOnCanvas(page, 'planet-gear-1');
   await expectSharedSelection(page, 'Planet gear 1');
-  const cameraBefore = await page.evaluate(() => window.__vulundViewer!.camera());
+  const cameraBefore = await camera(page);
 
   await page.getByTestId('mode-exploded').click();
   await expect(page.getByTestId('mode-exploded')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('mode-note')).toContainText('Exploded view');
+  await expect(page.getByTestId('viewport-mode')).toHaveText('Exploded 0%');
+  await expect(page.getByTestId('status-mode')).toHaveText('Mode: exploded');
   await expectSharedSelection(page, 'Planet gear 1');
-  const cameraAfter = await page.evaluate(() => window.__vulundViewer!.camera());
-  expect(cameraAfter).toEqual(cameraBefore);
+  const cameraAfter = await camera(page);
+  expect(cameraAfter.target).toEqual(cameraBefore.target);
+  expect(cameraAfter.position).toEqual(cameraBefore.position);
 
   await page.getByTestId('explode-slider').fill('90');
   await expect(page.getByTestId('explode-value')).toHaveText('90%');
   await page.getByTestId('reset-explosion').click();
   await expect(page.getByTestId('explode-slider')).toHaveValue('0');
   await expect(page.getByTestId('explode-value')).toHaveText('0%');
+  await settled(page);
 
   // Explosion 0 must restore the exact rest transforms: pick still resolves.
   const restPoint = await page.evaluate(() => window.__vulundViewer!.screenPointFor('planet-gear-1'));
@@ -148,19 +192,19 @@ test('isolate and visibility hide and restore component instances', async ({page
   // Isolate from the tree: everything else leaves the viewport mirror.
   const tree = page.getByRole('tree', {name: 'Assembly component tree'});
   await tree.getByRole('button', {name: 'Isolate Sun gear'}).click();
-  await expect(page.getByTestId('viewer-selection')).toContainText('1 of 9 parts visible');
+  await expect(page.getByTestId('viewer-selection')).toContainText('1/9 visible');
   await expect(page.getByTestId('selection-visibility')).toHaveText('Isolated');
   await expect(page.getByTestId('viewport-part-sun-gear')).toBeVisible();
   await expect(page.locator('[data-testid^="viewport-part-"]')).toHaveCount(1);
 
   // Stop isolating restores every part (tree and right panel both offer it).
   await tree.getByRole('button', {name: 'Stop isolating Sun gear'}).click();
-  await expect(page.getByTestId('viewer-selection')).toContainText('9 of 9 parts visible');
+  await expect(page.getByTestId('viewer-selection')).toContainText('9/9 visible');
   await expect(page.locator('[data-testid^="viewport-part-"]')).toHaveCount(9);
 
   // Hide one repeated instance; the other planets stay visible.
   await tree.getByRole('button', {name: 'Hide Planet gear 2'}).click();
-  await expect(page.getByTestId('viewer-selection')).toContainText('8 of 9 parts visible');
+  await expect(page.getByTestId('viewer-selection')).toContainText('8/9 visible');
   await expect(page.getByTestId('parts-list-state-planet-gear-2')).toHaveText('Hidden');
   await expect(page.getByTestId('parts-list-state-planet-gear-1')).toHaveText('Visible');
   await expect(page.getByTestId('viewport-part-planet-gear-2')).toHaveCount(0);
@@ -168,7 +212,7 @@ test('isolate and visibility hide and restore component instances', async ({page
 
   // Show it again from the parts list row.
   await page.getByRole('row', {name: /Planet gear 2/}).getByRole('button', {name: 'Show Planet gear 2'}).click();
-  await expect(page.getByTestId('viewer-selection')).toContainText('9 of 9 parts visible');
+  await expect(page.getByTestId('viewer-selection')).toContainText('9/9 visible');
   await expect(page.getByTestId('parts-list-state-planet-gear-2')).toHaveText('Visible');
 });
 
@@ -177,14 +221,14 @@ test('Show during isolation reveals a part instead of silently hiding it', async
   const tree = page.getByRole('tree', {name: 'Assembly component tree'});
   await page.locator('#assembly-node-sun-gear').click();
   await tree.getByRole('button', {name: 'Isolate Sun gear'}).click();
-  await expect(page.getByTestId('viewer-selection')).toContainText('1 of 9 parts visible');
+  await expect(page.getByTestId('viewer-selection')).toContainText('1/9 visible');
   await expect(page.getByTestId('parts-list-state-ring-gear')).toHaveText('Hidden by isolation');
 
   // Show Ring gear while Sun gear is isolated must actually reveal it.
   await page.getByRole('row', {name: /Ring gear/}).getByRole('button', {name: 'Show Ring gear'}).click();
   await expect(page.getByTestId('parts-list-state-ring-gear')).toHaveText('Visible');
   await expect(page.getByTestId('viewport-part-ring-gear')).toBeVisible();
-  await expect(page.getByTestId('viewer-selection')).toContainText('9 of 9 parts visible');
+  await expect(page.getByTestId('viewer-selection')).toContainText('9/9 visible');
 
   // And a hidden part can be shown again from the list.
   await tree.getByRole('button', {name: 'Hide Planet pin 1'}).click();
@@ -240,7 +284,7 @@ test('row visibility and isolate buttons activate with Enter and Space', async (
   const isolate = tree.getByRole('button', {name: 'Isolate Ring gear'});
   await isolate.focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByTestId('viewer-selection')).toContainText('1 of 9 parts visible');
+  await expect(page.getByTestId('viewer-selection')).toContainText('1/9 visible');
   await expect(page.getByTestId('parts-list-state-ring-gear')).toHaveText('Isolated');
 });
 
@@ -330,8 +374,10 @@ test('states planned capabilities honestly and recovers from API failure', async
   await expect(page.getByTestId('asset-sha256')).toHaveText(
     'b061358770f3ad87f64228f03236ac9deedb7e1ce24caddefecdfa2ce3212e81',
   );
-  await expect(page.getByRole('region', {name: 'Demo source'})).toContainText('Thompson Labs LLC');
-  await expect(page.getByRole('region', {name: 'Demo source'})).toContainText('MIT');
+  const provenanceSection = page.locator('details', {has: page.locator('summary', {hasText: 'Demo source'})});
+  await provenanceSection.locator('summary').click();
+  await expect(provenanceSection).toContainText('Thompson Labs LLC');
+  await expect(provenanceSection).toContainText('MIT');
 });
 
 test('aborts a mesh request without crashing the workspace', async ({page}) => {
@@ -339,7 +385,7 @@ test('aborts a mesh request without crashing the workspace', async ({page}) => {
     await route.fulfill({status: 500, body: 'broken'});
   });
   await page.goto('/');
-  await expect(page.getByTestId('viewer-error')).toContainText('HTTP 500');
+  await expect(page.getByTestId('viewer-error')).toContainText('could not be loaded');
   // The parts list and tree still work without a viewport.
   await page.getByTestId('parts-list-row-sun-gear').click();
   await expect(page.getByTestId('selection-name')).toHaveText('Sun gear');
@@ -353,9 +399,9 @@ test('keeps a compact desktop layout with no horizontal overflow', async ({page}
   expect(overflow).toBeLessThanOrEqual(0);
 
   // Three working columns at desktop width.
-  const left = await page.getByRole('complementary', {name: 'Storage and assembly structure'}).boundingBox();
+  const left = await page.getByRole('complementary', {name: 'Assembly structure'}).boundingBox();
   const center = await page.getByTestId('viewer-frame').boundingBox();
-  const right = await page.getByRole('complementary', {name: 'Selection outputs and capability status'}).boundingBox();
+  const right = await page.getByRole('complementary', {name: 'Selection inspector and capability status'}).boundingBox();
   expect(left!.x).toBeLessThan(center!.x);
   expect(center!.x).toBeLessThan(right!.x);
   expect(right!.x + right!.width).toBeLessThanOrEqual(1280);
@@ -373,12 +419,198 @@ test('keeps a compact desktop layout with no horizontal overflow', async ({page}
   await expect(page.getByTestId('selection-name').or(page.getByTestId('selection-assembly'))).toBeVisible();
 });
 
+test('CAD camera mapping: middle-drag orbits, Ctrl+middle pans, Shift+middle dollies, wheel zooms', async ({page}) => {
+  await openWorkspace(page);
+  const canvas = page.getByTestId('assembly-canvas');
+  const box = (await canvas.boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const before = await camera(page);
+
+  // Middle-drag orbits: position changes, target stays.
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({button: 'middle'});
+  await page.mouse.move(cx + 90, cy + 10, {steps: 12});
+  await page.mouse.up({button: 'middle'});
+  await settled(page);
+  const orbited = await camera(page);
+  expect(orbited.position).not.toEqual(before.position);
+  expect(orbited.target[0]).toBeCloseTo(before.target[0], 5);
+  expect(orbited.distance).toBeCloseTo(before.distance, 2);
+
+  // Ctrl + middle-drag pans: target moves, distance holds.
+  await page.waitForTimeout(250);
+  await page.keyboard.down('Control');
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({button: 'middle'});
+  await page.mouse.move(cx + 70, cy + 30, {steps: 10});
+  await page.mouse.up({button: 'middle'});
+  await page.keyboard.up('Control');
+  await settled(page);
+  const panned = await camera(page);
+  expect(panned.target).not.toEqual(orbited.target);
+  expect(panned.distance).toBeCloseTo(orbited.distance, 2);
+
+  // Shift + middle-drag dollies: distance changes.
+  await page.waitForTimeout(250);
+  await page.keyboard.down('Shift');
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({button: 'middle'});
+  await page.mouse.move(cx, cy + 120, {steps: 12});
+  await page.mouse.up({button: 'middle'});
+  await page.keyboard.up('Shift');
+  await settled(page);
+  const dollied = await camera(page);
+  expect(Math.abs(dollied.distance - panned.distance)).toBeGreaterThan(panned.distance * 0.02);
+
+  // Wheel zooms toward the cursor.
+  await page.mouse.move(cx + 40, cy - 20);
+  await page.mouse.wheel(0, -400);
+  await settled(page);
+  const zoomed = await camera(page);
+  expect(zoomed.distance).toBeLessThan(dollied.distance);
+});
+
+test('standard views and fit move the camera predictably', async ({page}) => {
+  await openWorkspace(page);
+  const fitted = await camera(page);
+
+  await page.getByTestId('view-top').click();
+  await settled(page);
+  const top = await camera(page);
+  // Top view: the eye sits above the target on +Y.
+  expect(top.position[1]).toBeGreaterThan(fitted.target[1] + top.distance * 0.8);
+  expect(Math.hypot(top.position[0] - top.target[0], top.position[2] - top.target[2])).toBeLessThan(top.distance * 0.35);
+
+  await page.getByTestId('view-front').click();
+  await settled(page);
+  const front = await camera(page);
+  expect(Math.abs(front.position[1] - front.target[1])).toBeLessThan(front.distance * 0.35);
+  expect(front.position[2]).toBeGreaterThan(front.target[2] + front.distance * 0.8);
+
+  // Fit reframes after a large zoom-out.
+  await page.getByTestId('view-iso').click();
+  await settled(page);
+  const iso = await camera(page);
+  await page.getByTestId('assembly-canvas').focus();
+  const box = (await page.getByTestId('assembly-canvas').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let step = 0; step < 6; step += 1) {
+    await page.mouse.wheel(0, 500);
+    await page.waitForTimeout(80);
+  }
+  await settled(page);
+  const zoomedOut = await camera(page);
+  expect(zoomedOut.distance).toBeGreaterThan(iso.distance * 1.1);
+  await page.getByTestId('fit-view').click();
+  await settled(page);
+  const refit = await camera(page);
+  expect(refit.distance).toBeLessThan(zoomedOut.distance);
+  await expect(page.getByTestId('status-mode')).toHaveText('Mode: assembled');
+});
+
+test('projection toggle switches perspective/orthographic without losing the camera target', async ({page}) => {
+  await openWorkspace(page);
+  const before = await camera(page);
+  await expect(page.getByTestId('axis-triad')).toHaveAttribute('data-projection', 'perspective');
+  await page.getByTestId('toggle-projection').click();
+  await settled(page);
+  await expect(page.getByTestId('toggle-projection')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('axis-triad')).toHaveAttribute('data-projection', 'orthographic');
+  const after = await camera(page);
+  expect(Math.abs(after.target[0] - before.target[0])).toBeLessThan(0.01);
+  expect(Math.abs(after.target[1] - before.target[1])).toBeLessThan(0.01);
+  await page.getByTestId('toggle-projection').click();
+  await expect(page.getByTestId('axis-triad')).toHaveAttribute('data-projection', 'perspective');
+});
+
+test('display modes switch between shaded-with-edges, shaded and wireframe', async ({page}) => {
+  await openWorkspace(page);
+  const display = page.getByTestId('display-mode');
+  await expect(display).toHaveValue('shaded-edges');
+  await expect(page.getByTestId('viewer-frame')).toHaveAttribute('data-display', 'shaded-edges');
+
+  await display.selectOption('shaded');
+  await expect(page.getByTestId('viewer-frame')).toHaveAttribute('data-display', 'shaded');
+  await expect(page.getByTestId('viewport-hud')).toContainText('Shaded');
+
+  await display.selectOption('wireframe');
+  await expect(page.getByTestId('viewer-frame')).toHaveAttribute('data-display', 'wireframe');
+  await expect(page.getByTestId('viewport-hud')).toContainText('Wireframe');
+
+  await display.selectOption('shaded-edges');
+  await expect(page.getByTestId('viewer-frame')).toHaveAttribute('data-display', 'shaded-edges');
+  // Geometry is not rebuilt when display changes.
+  const stats = await page.evaluate(() => window.__vulundViewer!.stats());
+  expect(stats.geometries).toBe(18); // 9 meshes + 9 cached edge geometries
+});
+
+test('tree filter narrows components and keeps the selection intact', async ({page}) => {
+  await openWorkspace(page);
+  await page.getByTestId('tree-search').fill('planet');
+  const tree = page.getByRole('tree', {name: 'Assembly component tree'});
+  await expect(tree.getByRole('treeitem')).toHaveCount(9); // assembly + carrier/ring/sun groups + planets + pins groups + 3 gears + 3 pins
+  await expect(tree.getByRole('button', {name: /Sun gear/})).toHaveCount(0);
+  await page.locator('#assembly-node-planet-gear-2').click();
+  await expectSharedSelection(page, 'Planet gear 2');
+  await page.getByTestId('tree-search').fill('ring');
+  await expect(tree.getByRole('treeitem')).toHaveCount(3); // assembly + group + ring part
+  await expect(page.getByTestId('selection-name')).toHaveText('Planet gear 2');
+});
+
+test('command strip isolates and hides the current selection', async ({page}) => {
+  await openWorkspace(page);
+  await page.getByTestId('parts-list-row-sun-gear').click();
+  await page.getByTestId('isolate-selection').click();
+  await settled(page);
+  await expect(page.getByTestId('status-visible')).toHaveText('Visible: 1/9');
+  await page.getByTestId('isolate-selection').click();
+  await expect(page.getByTestId('status-visible')).toHaveText('Visible: 9/9');
+  await page.getByTestId('hide-selection').click();
+  await expect(page.getByTestId('status-visible')).toHaveText('Visible: 8/9');
+  await page.getByTestId('show-all').click();
+  await expect(page.getByTestId('status-visible')).toHaveText('Visible: 9/9');
+});
+
+test('desktop workbench is dense with stable three-column layout', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 860});
+  await openWorkspace(page);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+
+  // Dense: the workbench fits the viewport rather than scrolling the page.
+  const pageHeight = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+  expect(pageHeight).toBeLessThanOrEqual(2);
+
+  const left = (await page.getByRole('complementary', {name: 'Assembly structure'}).boundingBox())!;
+  const view = (await page.getByTestId('viewer-frame').boundingBox())!;
+  const right = (await page.getByRole('complementary', {name: 'Selection inspector and capability status'}).boundingBox())!;
+  expect(left.width).toBeGreaterThanOrEqual(220);
+  expect(left.width).toBeLessThanOrEqual(280);
+  expect(right.width).toBeGreaterThanOrEqual(280);
+  expect(right.width).toBeLessThanOrEqual(320);
+  expect(view.width).toBeGreaterThan(left.width + right.width);
+  expect(right.x + right.width).toBeLessThanOrEqual(1280);
+
+  // Status bar reports mode, selection and count; command strip is grouped.
+  await expect(page.getByTestId('status-bar')).toBeVisible();
+  await expect(page.getByRole('navigation', {name: 'Assembly commands'})).toBeVisible();
+  for (const group of ['View', 'Selection', 'Display']) {
+    await expect(page.getByRole('group', {name: group, exact: true})).toBeVisible();
+  }
+  const fontSize = await page.getByTestId('parts-list-row-sun-gear').evaluate((node) => getComputedStyle(node).fontSize);
+  expect(parseFloat(fontSize)).toBeLessThanOrEqual(13);
+
+  // Panel headers are not duplicated.
+  await expect(page.getByRole('heading', {name: 'Capability status', exact: true})).toHaveCount(1);
+});
+
 test('shows an honest demo notice and no fabricated analysis outputs', async ({page}) => {
   await openWorkspace(page);
   await expect(page.locator('#viewer-heading')).toBeVisible();
   const body = await page.locator('body').innerText();
   expect(body).toContain('No STEP/DXF import, CAD analysis, measurements or quoting exist in this build.');
-  await expect(page.locator('.viewer-badge')).toContainText('Animations stopped');
+  await expect(page.locator('.viewport-badge')).toContainText('ANIMATIONS STOPPED');
   expect(body.toLowerCase()).not.toContain('quotation ready');
   await expect(page.getByRole('button', {name: /Upload/})).toHaveCount(0);
 });

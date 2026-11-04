@@ -1,4 +1,4 @@
-import {useState, type KeyboardEvent} from 'react';
+import {useMemo, useState, type KeyboardEvent} from 'react';
 import {assemblyGroups, assemblyParts} from '../data/assembly';
 import type {AssemblyState} from '../assembly/state';
 
@@ -36,8 +36,23 @@ interface AssemblyTreeProps {
  * part. Which node is "selected" mirrors the shared selection from any source.
  */
 export function AssemblyTree({state, onSelect, onToggleVisibility, onIsolate}: AssemblyTreeProps) {
-  const rows = treeRows();
-  const selectedId = state.selection.kind === 'part' ? state.selection.partId : rows[0].id;
+  const [query, setQuery] = useState('');
+  const allRows = treeRows();
+  const rows = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return allRows;
+    const matches = allRows.filter((row) => row.name.toLowerCase().includes(needle) || row.id.includes(needle));
+    // Keep a matching part's ancestors visible so the tree stays a hierarchy.
+    const keep = new Set(matches.map((row) => row.id));
+    for (const match of matches) {
+      if (match.depth === 2) {
+        for (const group of allRows.filter((row) => row.depth === 1 && row.partIds.includes(match.id))) keep.add(group.id);
+      }
+    }
+    if (matches.length) keep.add('asm-planetary');
+    return allRows.filter((row) => keep.has(row.id));
+  }, [allRows, query]);
+  const selectedId = state.selection.kind === 'part' ? state.selection.partId : allRows[0].id;
   // Keyboard focus follows the roving tab stop and can sit on a group row even
   // though selecting a group selects its first child. Tracking it separately
   // keeps repeated ArrowUp/ArrowLeft moving through group boundaries.
@@ -109,10 +124,24 @@ export function AssemblyTree({state, onSelect, onToggleVisibility, onIsolate}: A
 
   return (
     <section className="panel assembly-panel" aria-labelledby="assembly-heading">
-      <div className="panel-heading">
-        <h2 id="assembly-heading">Assembly</h2>
-        <p className="eyebrow">Demo mesh · 9 components</p>
+      <div className="panel-heading tree-heading">
+        <h2 id="assembly-heading">Assembly tree</h2>
+        <span className="panel-count">{allRows.filter((row) => row.kind === 'part').length} parts</span>
       </div>
+      <div className="tree-search">
+        <label className="visually-hidden" htmlFor="tree-search-input">
+          Filter assembly tree
+        </label>
+        <input
+          id="tree-search-input"
+          type="search"
+          placeholder="Filter components…"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          data-testid="tree-search"
+        />
+      </div>
+      {rows.length === 0 ? <p className="tree-empty">No components match “{query}”.</p> : null}
       <ul className="tree" role="tree" aria-label="Assembly component tree" onKeyDown={handleKeyDown}>
         {rows.map((row, index) => {
           const selected = row.id === selectedId;
@@ -171,7 +200,7 @@ export function AssemblyTree({state, onSelect, onToggleVisibility, onIsolate}: A
           );
         })}
       </ul>
-      <p className="panel-footnote">Structure comes from the demo mesh node names. No import, mates or BOM rollups exist.</p>
+      <p className="panel-footnote">Node names come from the bundled demo mesh. No import, mates or BOM rollups exist.</p>
     </section>
   );
 }

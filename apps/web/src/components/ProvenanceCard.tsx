@@ -3,11 +3,8 @@ import {demoModel} from '../data/provenance';
 /** Truthful provenance and attribution for the bundled demo mesh. */
 export function ProvenanceCard() {
   return (
-    <section className="panel provenance-panel" aria-labelledby="provenance-heading">
-      <div className="panel-heading">
-        <h2 id="provenance-heading">Demo source</h2>
-        <p className="eyebrow">Provenance &amp; attribution</p>
-      </div>
+    <section className="panel provenance-panel" aria-labelledby="provenance-heading" aria-label="Demo source">
+      <h2 className="visually-hidden" id="provenance-heading">Demo source</h2>
       <dl className="provenance-facts">
         <div>
           <dt>Mesh</dt>

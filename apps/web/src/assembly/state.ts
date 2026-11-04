@@ -2,6 +2,28 @@ import {assemblyParts} from '../data/assembly';
 
 export type ViewMode = 'list' | 'assembled' | 'exploded';
 
+/** How the mesh is drawn. Edges are a separate cached overlay, not a rebuild. */
+export type DisplayMode = 'shaded-edges' | 'shaded' | 'wireframe';
+
+/** Standard CAD views plus an isometric default. */
+export type StandardView = 'iso' | 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom';
+
+export const DISPLAY_MODES: Array<{id: DisplayMode; label: string}> = [
+  {id: 'shaded-edges', label: 'Shaded with edges'},
+  {id: 'shaded', label: 'Shaded'},
+  {id: 'wireframe', label: 'Wireframe'},
+];
+
+export const STANDARD_VIEWS: Array<{id: StandardView; label: string}> = [
+  {id: 'iso', label: 'Isometric'},
+  {id: 'front', label: 'Front'},
+  {id: 'back', label: 'Back'},
+  {id: 'left', label: 'Left'},
+  {id: 'right', label: 'Right'},
+  {id: 'top', label: 'Top'},
+  {id: 'bottom', label: 'Bottom'},
+];
+
 /** Selection can be a single part, the whole assembly, or nothing yet. */
 export type Selection = {kind: 'assembly'} | {kind: 'part'; partId: string};
 
@@ -14,6 +36,13 @@ export interface AssemblyState {
   hiddenPartIds: string[];
   /** When set, only this part (and its ancestors) are shown. */
   isolatedPartId: string | null;
+  display: DisplayMode;
+  /** Projection used by the viewport camera. */
+  projection: 'perspective' | 'orthographic';
+  /** Monotonic counters: the viewer reacts to these without owning camera state. */
+  fitRequest: number;
+  resetViewRequest: number;
+  viewRequest: {view: StandardView; nonce: number} | null;
 }
 
 export type AssemblyAction =
@@ -23,7 +52,13 @@ export type AssemblyAction =
   | {type: 'reset-explosion'}
   | {type: 'toggle-visibility'; partId: string}
   | {type: 'show'; partId: string}
-  | {type: 'set-isolation'; partId: string | null};
+  | {type: 'set-isolation'; partId: string | null}
+  | {type: 'set-display'; display: DisplayMode}
+  | {type: 'set-projection'; projection: 'perspective' | 'orthographic'}
+  | {type: 'request-fit'}
+  | {type: 'request-reset-view'}
+  | {type: 'request-view'; view: StandardView}
+  | {type: 'show-all-parts'};
 
 export const EXPLOSION_MAX = 1;
 
@@ -33,6 +68,11 @@ export const initialAssemblyState: AssemblyState = {
   explosion: 0,
   hiddenPartIds: [],
   isolatedPartId: null,
+  display: 'shaded-edges',
+  projection: 'perspective',
+  fitRequest: 0,
+  resetViewRequest: 0,
+  viewRequest: null,
 };
 
 const clamp01 = (value: number) => Math.min(EXPLOSION_MAX, Math.max(0, value));
@@ -67,6 +107,19 @@ export function assemblyReducer(state: AssemblyState, action: AssemblyAction): A
     case 'set-isolation':
       // Toggling the same part clears isolation.
       return {...state, isolatedPartId: state.isolatedPartId === action.partId ? null : action.partId};
+    case 'set-display':
+      return {...state, display: action.display};
+    case 'set-projection':
+      return {...state, projection: action.projection};
+    case 'request-fit':
+      return {...state, fitRequest: state.fitRequest + 1};
+    case 'request-reset-view':
+      return {...state, resetViewRequest: state.resetViewRequest + 1};
+    case 'request-view':
+      return {...state, viewRequest: {view: action.view, nonce: (state.viewRequest?.nonce ?? 0) + 1}};
+    case 'show-all-parts':
+      // Reveal everything: explicit hiding and isolation both cleared.
+      return {...state, hiddenPartIds: [], isolatedPartId: null};
     default:
       return state;
   }

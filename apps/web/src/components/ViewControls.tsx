@@ -5,8 +5,6 @@ interface ViewControlsProps {
   onMode: (mode: ViewMode) => void;
   onExplosion: (value: number) => void;
   onResetExplosion: () => void;
-  onFit: () => void;
-  onResetView: () => void;
 }
 
 const MODES: Array<{id: ViewMode; label: string}> = [
@@ -15,8 +13,8 @@ const MODES: Array<{id: ViewMode; label: string}> = [
   {id: 'exploded', label: 'Exploded'},
 ];
 
-/** View switch, reversible explosion slider and fit/reset controls. */
-export function ViewControls({state, onMode, onExplosion, onResetExplosion, onFit, onResetView}: ViewControlsProps) {
+/** List/Assembled/Exploded switch with the reversible explosion slider. */
+export function ViewControls({state, onMode, onExplosion, onResetExplosion}: ViewControlsProps) {
   const explosionPercent = Math.round(state.explosion * 100);
   return (
     <div className="view-controls" role="toolbar" aria-label="Assembly view controls">
@@ -52,14 +50,6 @@ export function ViewControls({state, onMode, onExplosion, onResetExplosion, onFi
         </output>
         <button type="button" className="text-button compact" data-testid="reset-explosion" onClick={onResetExplosion}>
           Reset
-        </button>
-      </div>
-      <div className="view-actions">
-        <button type="button" className="text-button compact" data-testid="fit-view" onClick={onFit}>
-          Fit
-        </button>
-        <button type="button" className="text-button compact" data-testid="reset-view" onClick={onResetView}>
-          Reset view
         </button>
       </div>
     </div>
