@@ -72,8 +72,8 @@ export class AssemblyScene {
   private frameRequested = false;
   private pendingFrame: number | null = null;
   private needsRender = true;
+  /** Fitted orthographic height; camera.zoom is the single source of zoom. */
   private orthoHeight = 1;
-  private baseOrthoHeight = 1;
   private projection: 'perspective' | 'orthographic' = 'perspective';
   private display: DisplayMode = 'shaded-edges';
   private frameCount = 0;
@@ -151,24 +151,7 @@ export class AssemblyScene {
     this.cameraControls.mouseButtons.wheel = zoomAction;
   }
 
-  /**
-   * camera-controls' ZOOM path changes `camera.zoom`; mirror it into the
-   * frustum so wheel and Shift+middle visibly rescale the model.
-   */
-  private syncOrthoFromCamera() {
-    const zoom = this.orthographic.zoom;
-    if (!Number.isFinite(zoom) || zoom <= 0) return;
-    const desired = this.baseOrthoHeight / zoom;
-    if (Math.abs(desired - this.orthoHeight) > 1e-6) {
-      this.orthoHeight = desired;
-      this.updateOrthoFrustum();
-    }
-  }
 
-  /** Current orthographic view height, exposed for zoom assertions. */
-  getOrthoHeight(): number {
-    return this.orthoHeight;
-  }
 
   /** Applies Ctrl/Cmd (pan) and Shift (dolly) modifiers to middle-drag. */
   setModifiers(event: {ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean}) {
@@ -379,6 +362,11 @@ export class AssemblyScene {
     this.invalidate();
   }
 
+  /**
+   * Sets the fitted frustum. Zoom is applied by OrthographicCamera itself via
+   * `camera.zoom`, so the frustum is never scaled here (that would apply zoom
+   * twice) and keyboard/pointer zoom share one source of truth.
+   */
   private updateOrthoFrustum() {
     const rect = this.canvas.getBoundingClientRect();
     const aspect = Math.max(0.2, rect.width / Math.max(1, rect.height));
@@ -388,6 +376,11 @@ export class AssemblyScene {
     this.orthographic.top = half;
     this.orthographic.bottom = -half;
     this.orthographic.updateProjectionMatrix();
+  }
+
+  /** Effective visible height after camera zoom; used for viewport zoom tests. */
+  getOrthoHeight(): number {
+    return this.orthoHeight / Math.max(this.orthographic.zoom, 1e-6);
   }
 
   activeCamera(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
@@ -407,7 +400,6 @@ export class AssemblyScene {
     const size = new THREE.Vector3();
     box.getSize(size);
     this.orthoHeight = Math.max(size.x, size.y, size.z) * 1.35;
-    this.baseOrthoHeight = this.orthoHeight;
     this.orthographic.zoom = 1;
     this.updateOrthoFrustum();
     const animation = this.cameraControls.fitToBox(box, options.animate ?? true, {
@@ -430,9 +422,9 @@ export class AssemblyScene {
   zoomBy(factor: number): void {
     const distance = Math.max(0.01, this.cameraControls.distance);
     if (this.projection === 'orthographic') {
-      // Orthographic extent is controlled by orthoHeight; factor > 1 zooms in.
-      this.orthoHeight = Math.max(0.02, Math.min(20, this.orthoHeight / factor));
-      this.updateOrthoFrustum();
+      // Single source of truth: camera.zoom, via camera-controls.
+      const next = Math.max(0.05, Math.min(40, this.orthographic.zoom * factor));
+      void this.cameraControls.zoomTo(next, false);
     } else {
       // dolly() subtracts its argument: positive moves in, negative moves out.
       const delta = distance - distance / factor;
@@ -533,7 +525,6 @@ export class AssemblyScene {
     const delta = this.lastTick ? Math.min(0.1, (now - this.lastTick) / 1000) : 0.016;
     this.lastTick = now;
     const cameraMoving = this.cameraControls.update(delta);
-    if (this.projection === 'orthographic') this.syncOrthoFromCamera();
     if (cameraMoving || this.needsRender) {
       this.needsRender = false;
       this.renderer.render(this.scene, this.activeCamera());

@@ -696,6 +696,13 @@ test('wheel and Shift+middle zoom the model in orthographic mode', async ({page}
   const afterDolly = await extent();
   expect(Math.abs(afterDolly - zoomedOut)).toBeGreaterThan(zoomedOut * 0.02);
 
+  // Keyboard zoom shares the same zoom state as the wheel.
+  await page.getByTestId('assembly-canvas').focus();
+  const beforeKey = await extent();
+  await page.keyboard.press('=');
+  await settled(page);
+  expect(await extent()).toBeLessThan(beforeKey * 0.95);
+
   // In perspective the wheel still dollies the camera rather than the frustum.
   await page.getByTestId('toggle-projection').click();
   await settled(page);
@@ -705,6 +712,43 @@ test('wheel and Shift+middle zoom the model in orthographic mode', async ({page}
   await settled(page);
   const afterPerspective = await camera(page);
   expect(afterPerspective.distance).toBeLessThan(beforePerspective.distance);
+});
+
+test('orthographic keyboard zoom persists and matches the rendered frustum', async ({page}) => {
+  await openWorkspace(page);
+  await page.getByTestId('toggle-projection').click();
+  await settled(page);
+  const canvas = page.getByTestId('assembly-canvas');
+  const extent = () => page.evaluate(() => window.__vulundViewer!.orthoHeight());
+  const start = await extent();
+
+  await canvas.focus();
+  await page.keyboard.press('=');
+  await settled(page);
+  const zoomed = await extent();
+  expect(zoomed).toBeLessThan(start * 0.95);
+
+  // The value must survive later frames, not be recomputed back to the fit.
+  await page.waitForTimeout(700);
+  expect(await extent()).toBeCloseTo(zoomed, 5);
+
+  await page.keyboard.press('-');
+  await page.keyboard.press('-');
+  await settled(page);
+  const keyboardOut = await extent();
+  expect(keyboardOut).toBeGreaterThan(zoomed * 1.2);
+
+  // Interleaving wheel and keyboard must compose, not cancel.
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -300);
+  await settled(page);
+  const afterWheel = await extent();
+  expect(afterWheel).toBeLessThan(keyboardOut * 0.98);
+  await canvas.focus();
+  await page.keyboard.press('-');
+  await settled(page);
+  expect(await extent()).toBeGreaterThan(afterWheel * 1.01);
 });
 
 test('display modes switch between shaded-with-edges, shaded and wireframe', async ({page}) => {
