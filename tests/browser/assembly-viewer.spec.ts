@@ -509,6 +509,143 @@ test('standard views and fit move the camera predictably', async ({page}) => {
   await expect(page.getByTestId('status-mode')).toHaveText('Mode: assembled');
 });
 
+test('wheel, arrow keys and F still move the camera after the viewer has gone idle', async ({page}) => {
+  await openWorkspace(page);
+  const canvas = page.getByTestId('assembly-canvas');
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+  // Let the viewport settle to a fully idle state first.
+  await settled(page);
+  await page.waitForTimeout(400);
+  const idleFrames = await page.evaluate(() => window.__vulundViewer!.stats().frames);
+  expect(await page.evaluate(() => window.__vulundViewer!.stats().frames)).toBe(idleFrames);
+
+  // Wheel must wake the loop: the camera state changes *and* frames are drawn.
+  const beforeWheel = await camera(page);
+  await page.mouse.wheel(0, -300);
+  await page.waitForTimeout(600);
+  const afterWheel = await camera(page);
+  const wheelFrames = await page.evaluate(() => window.__vulundViewer!.stats().frames);
+  expect(afterWheel.distance).not.toBeCloseTo(beforeWheel.distance, 4);
+  expect(wheelFrames).toBeGreaterThan(idleFrames);
+
+  // Arrow-key orbit must draw frames too, not merely update internal state.
+  await settled(page);
+  await page.waitForTimeout(400);
+  const beforeKeys = await camera(page);
+  const keyFrames = await page.evaluate(() => window.__vulundViewer!.stats().frames);
+  await canvas.focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(600);
+  const afterKeys = await camera(page);
+  expect(afterKeys.position).not.toEqual(beforeKeys.position);
+  expect(await page.evaluate(() => window.__vulundViewer!.stats().frames)).toBeGreaterThan(keyFrames);
+
+  // F (fit) must render from an idle state.
+  await relaxedZoom(page, 3);
+  await settled(page);
+  await page.waitForTimeout(400);
+  const beforeFit = await camera(page);
+  const fitFrames = await page.evaluate(() => window.__vulundViewer!.stats().frames);
+  await canvas.focus();
+  await page.keyboard.press('f');
+  await page.waitForTimeout(800);
+  const afterFit = await camera(page);
+  expect(afterFit.distance).not.toBeCloseTo(beforeFit.distance, 3);
+  expect(await page.evaluate(() => window.__vulundViewer!.stats().frames)).toBeGreaterThan(fitFrames);
+});
+
+async function relaxedZoom(page: Page, times: number) {
+  const box = (await page.getByTestId('assembly-canvas').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let step = 0; step < times; step += 1) {
+    await page.mouse.wheel(0, 300);
+    await page.waitForTimeout(80);
+  }
+}
+
+test('keyboard plus and minus zoom in and out without clamping to the near limit', async ({page}) => {
+  await openWorkspace(page);
+  const canvas = page.getByTestId('assembly-canvas');
+  await canvas.focus();
+  const start = await camera(page);
+
+  await page.keyboard.press('=');
+  await settled(page);
+  const zoomedIn = await camera(page);
+  expect(zoomedIn.distance).toBeLessThan(start.distance);
+
+  await page.keyboard.press('-');
+  await page.keyboard.press('-');
+  await settled(page);
+  const zoomedOut = await camera(page);
+  expect(zoomedOut.distance).toBeGreaterThan(zoomedIn.distance * 1.2);
+  // Zooming out must not slam into minDistance.
+  expect(zoomedOut.distance).toBeGreaterThan(0.05);
+});
+
+test('projection toggle keeps an off-centre target in both directions', async ({page}) => {
+  await openWorkspace(page);
+  const canvas = page.getByTestId('assembly-canvas');
+  const box = (await canvas.boundingBox())!;
+  // Pan away from the origin, then switch projection both ways.
+  await page.keyboard.down('Control');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down({button: 'middle'});
+  await page.mouse.move(box.x + box.width / 2 + 130, box.y + box.height / 2 + 80, {steps: 12});
+  await page.mouse.up({button: 'middle'});
+  await page.keyboard.up('Control');
+  await settled(page);
+  const panned = await camera(page);
+  expect(Math.hypot(...panned.target)).toBeGreaterThan(0.002);
+
+  await page.getByTestId('toggle-projection').click();
+  await settled(page);
+  const ortho = await camera(page);
+  expect(ortho.target[0]).toBeCloseTo(panned.target[0], 4);
+  expect(ortho.target[1]).toBeCloseTo(panned.target[1], 4);
+  expect(ortho.target[2]).toBeCloseTo(panned.target[2], 4);
+
+  await page.getByTestId('toggle-projection').click();
+  await settled(page);
+  const perspective = await camera(page);
+  expect(perspective.target[0]).toBeCloseTo(panned.target[0], 4);
+  expect(perspective.target[2]).toBeCloseTo(panned.target[2], 4);
+});
+
+test('an earlier Fit or Home does not replay on later unrelated actions', async ({page}) => {
+  await openWorkspace(page);
+  await page.getByTestId('fit-view').click();
+  await settled(page);
+
+  // Move away from the fitted view, then use selection/mode only.
+  await relaxedZoom(page, 3);
+  await settled(page);
+  const beforeUnrelated = await camera(page);
+  await page.getByTestId('parts-list-row-ring-gear').click();
+  await page.getByTestId('mode-exploded').click();
+  await settled(page);
+  const afterUnrelated = await camera(page);
+  expect(afterUnrelated.distance).toBeCloseTo(beforeUnrelated.distance, 3);
+  expect(afterUnrelated.position).toEqual(beforeUnrelated.position);
+  expect(afterUnrelated.target).toEqual(beforeUnrelated.target);
+
+  // Same for Home: one Home, then unrelated actions must not refit.
+  await page.getByTestId('mode-assembled').click();
+  await page.getByTestId('reset-view').click();
+  await settled(page);
+  await relaxedZoom(page, 3);
+  await settled(page);
+  const afterHome = await camera(page);
+  await page.getByTestId('parts-list-row-sun-gear').click();
+  await page.getByTestId('display-mode').selectOption('shaded');
+  await settled(page);
+  const afterSelection = await camera(page);
+  expect(afterSelection.distance).toBeCloseTo(afterHome.distance, 3);
+});
+
 test('projection toggle switches perspective/orthographic without losing the camera target', async ({page}) => {
   await openWorkspace(page);
   const before = await camera(page);

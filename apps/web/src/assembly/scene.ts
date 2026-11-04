@@ -332,6 +332,17 @@ export class AssemblyScene {
 
     this.disposeCameraControls();
     const controls = new CameraControls(next, this.canvas);
+    // A new CameraControls starts targeting the origin; restore the captured
+    // eye *and* target so projection changes never move the view.
+    void controls.setLookAt(
+      snapshot.position[0],
+      snapshot.position[1],
+      snapshot.position[2],
+      snapshot.target[0],
+      snapshot.target[1],
+      snapshot.target[2],
+      false,
+    );
     controls.dollyToCursor = true;
     controls.smoothTime = 0.25;
     controls.draggingSmoothTime = 0.12;
@@ -372,12 +383,40 @@ export class AssemblyScene {
     box.getSize(size);
     this.orthoHeight = Math.max(size.x, size.y, size.z) * 1.35;
     this.updateOrthoFrustum();
-    await this.cameraControls.fitToBox(box, options.animate ?? true, {
+    const animation = this.cameraControls.fitToBox(box, options.animate ?? true, {
       paddingLeft: 0.06,
       paddingRight: 0.06,
       paddingTop: 0.06,
       paddingBottom: 0.06,
     });
+    // Start the loop before awaiting so the transition can progress at all.
+    this.invalidate();
+    await animation;
+    this.invalidate();
+  }
+
+  /**
+   * Keyboard zoom. camera-controls' `dolly()` takes an additive distance
+   * (negative moves outward), so derive a small delta from the current
+   * distance instead of passing a multiplier.
+   */
+  zoomBy(factor: number): void {
+    const distance = Math.max(0.01, this.cameraControls.distance);
+    if (this.projection === 'orthographic') {
+      // Orthographic extent is controlled by orthoHeight; factor > 1 zooms in.
+      this.orthoHeight = Math.max(0.02, Math.min(20, this.orthoHeight / factor));
+      this.updateOrthoFrustum();
+    } else {
+      // dolly() subtracts its argument: positive moves in, negative moves out.
+      const delta = distance - distance / factor;
+      void this.cameraControls.dolly(delta, false);
+    }
+    this.invalidate();
+  }
+
+  /** One keyboard step of orbit, used for the accessible arrow-key path. */
+  orbitBy(azimuth: number, polar: number): void {
+    void this.cameraControls.rotate(azimuth, polar, false);
     this.invalidate();
   }
 
@@ -388,7 +427,7 @@ export class AssemblyScene {
     const target = new THREE.Vector3();
     this.cameraControls.getTarget(target, true);
     const position = target.clone().add(direction.multiplyScalar(distance));
-    await this.cameraControls.setLookAt(
+    const transition = this.cameraControls.setLookAt(
       position.x,
       position.y,
       position.z,
@@ -397,6 +436,8 @@ export class AssemblyScene {
       target.z,
       animate,
     );
+    this.invalidate();
+    await transition;
     this.invalidate();
   }
 
@@ -421,10 +462,14 @@ export class AssemblyScene {
     this.boundControls = controls;
     controls.addEventListener('update', this.onControlsUpdate);
     controls.addEventListener('rest', this.onControlsRest);
-    // A drag or transition starts the frame loop; `update()` then keeps it
-    // alive until camera-controls reports the camera has settled.
+    // Every path that can change the camera must wake the loop:
+    // 'controlstart'/'controlend' cover drags, 'control' covers wheel input
+    // (which explicitly does not emit start/end), and 'transitionstart' covers
+    // programmatic animated moves such as setStandardView/fitToBox.
     controls.addEventListener('controlstart', this.onControlsStart);
+    controls.addEventListener('control', this.onControlsStart);
     controls.addEventListener('controlend', this.onControlsRest);
+    controls.addEventListener('transitionstart', this.onControlsStart);
   }
 
   private onControlsUpdate = () => {
@@ -479,7 +524,9 @@ export class AssemblyScene {
     controls.removeEventListener('update', this.onControlsUpdate);
     controls.removeEventListener('rest', this.onControlsRest);
     controls.removeEventListener('controlstart', this.onControlsStart);
+    controls.removeEventListener('control', this.onControlsStart);
     controls.removeEventListener('controlend', this.onControlsRest);
+    controls.removeEventListener('transitionstart', this.onControlsStart);
     controls.dispose();
     this.boundControls = null;
   }

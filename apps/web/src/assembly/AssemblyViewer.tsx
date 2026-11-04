@@ -154,21 +154,31 @@ export function AssemblyViewer({state, onPick, onViewerReady}: ViewerProps) {
     sceneRef.current?.setProjection(state.projection);
   }, [state.projection, load.status]);
 
-  // Fit only once the state change has reached the scene, so exploded parts are
-  // framed in their new positions rather than the previous frame's.
+  /**
+   * Camera commands react to their own counters only. The visible set is read
+   * through a ref at request time, so unrelated actions (selection, mode,
+   * display) can never replay a Fit or Home and move the camera.
+   */
+  const latestRef = useRef({visibleIds: [] as string[], state});
+  latestRef.current = {visibleIds: visibleParts.map((part) => part.id), state};
+
   useEffect(() => {
     if (load.status !== 'ready' || state.fitRequest === 0) return;
+    // Fit once the state change has reached the scene, so exploded parts are
+    // framed in their new positions.
     const frame = requestAnimationFrame(() => {
-      void sceneRef.current?.fit({visibleIds: visibleParts.map((part) => part.id)});
+      void sceneRef.current?.fit({visibleIds: latestRef.current.visibleIds});
     });
     return () => cancelAnimationFrame(frame);
-  }, [state.fitRequest, load.status, visibleParts]);
+  }, [state.fitRequest, load.status]);
 
   useEffect(() => {
     if (load.status !== 'ready' || state.resetViewRequest === 0) return;
-    void Promise.resolve(sceneRef.current?.fit({visibleIds: visibleParts.map((part) => part.id)}))
-      .then(() => sceneRef.current?.setStandardView('iso'));
-  }, [state.resetViewRequest, load.status, visibleParts]);
+    void (async () => {
+      await sceneRef.current?.fit({visibleIds: latestRef.current.visibleIds});
+      await sceneRef.current?.setStandardView('iso');
+    })();
+  }, [state.resetViewRequest, load.status]);
 
   useEffect(() => {
     if (load.status !== 'ready' || !state.viewRequest) return;
@@ -247,31 +257,30 @@ export function AssemblyViewer({state, onPick, onViewerReady}: ViewerProps) {
   function handleKeyDown(event: KeyboardEvent<HTMLCanvasElement>) {
     const scene = sceneRef.current;
     if (!scene) return;
-    const controls = scene.cameraControls;
     switch (event.key) {
       case 'ArrowLeft':
-        void controls.rotate(-0.18, 0, false);
+        scene.orbitBy(-0.18, 0);
         event.preventDefault();
         break;
       case 'ArrowRight':
-        void controls.rotate(0.18, 0, false);
+        scene.orbitBy(0.18, 0);
         event.preventDefault();
         break;
       case 'ArrowUp':
-        void controls.rotate(0, 0.14, false);
+        scene.orbitBy(0, 0.14);
         event.preventDefault();
         break;
       case 'ArrowDown':
-        void controls.rotate(0, -0.14, false);
+        scene.orbitBy(0, -0.14);
         event.preventDefault();
         break;
       case '+':
       case '=':
-        void controls.dolly(0.85, false);
+        scene.zoomBy(1.25);
         event.preventDefault();
         break;
       case '-':
-        void controls.dolly(1.18, false);
+        scene.zoomBy(0.8);
         event.preventDefault();
         break;
       case 'f':
