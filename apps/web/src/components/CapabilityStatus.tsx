@@ -1,16 +1,19 @@
 import type {CapabilitiesResult} from '../api/capabilities';
 
-interface ApiStatusProps {
+interface CapabilityStatusProps {
   result: CapabilitiesResult | {status: 'loading'} | {status: 'idle'};
   onRetry: () => void;
 }
 
-/** Availability of the real Vulund API plus truthful planned capability statuses. */
-export function ApiStatus({result, onRetry}: ApiStatusProps) {
+/**
+ * Truthful capability readiness from the Go API plus retry. API availability
+ * itself is shown by the header pill so this panel can stay focused on features.
+ */
+export function CapabilityStatus({result, onRetry}: CapabilityStatusProps) {
   return (
-    <section className="panel outputs-panel" aria-labelledby="outputs-heading">
+    <section className="panel capability-panel" aria-labelledby="capability-heading">
       <div className="panel-heading">
-        <h2 id="outputs-heading">Contextual outputs</h2>
+        <h2 id="capability-heading">Capability status</h2>
         <p className="eyebrow">Live API contract</p>
       </div>
       <div className="api-card" aria-live="polite">
@@ -50,12 +53,10 @@ export function ApiStatus({result, onRetry}: ApiStatusProps) {
           </ul>
         ) : null}
       </div>
-      {result.status === 'ready' ? (
-        <p className="panel-footnote" data-testid="outputs-empty-state">
-          No outputs yet. Analysis, quoting, nesting and export are planned capabilities; nothing is generated in this
-          build.
-        </p>
-      ) : null}
+      <p className="panel-footnote" data-testid="outputs-empty-state">
+        The viewer reads a bundled demo mesh only. STEP and DXF analysis, quoting, nesting and exports are planned
+        capabilities from the real API contract; nothing is generated here.
+      </p>
     </section>
   );
 }
