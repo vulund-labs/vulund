@@ -37,6 +37,11 @@ const MODE_DESCRIPTION: Record<ViewMode, string> = {
   exploded: 'Exploded view separates components along display-only directions set by the slider.',
 };
 
+/** Component nodes shown under an expanded assembly document. */
+const ASSEMBLY_COMPONENTS: Record<string, Array<{id: string; name: string}>> = {
+  'doc-assembly': assemblyParts.map((part) => ({id: part.id, name: part.name})),
+};
+
 const SIDEBAR_MIN = 200;
 const SIDEBAR_MAX = 440;
 let idCounter = 0;
@@ -102,6 +107,9 @@ function firstFolder(workspaces: WorkspaceNode[]): string | null {
 export function App() {
   const [state, dispatch] = useReducer(assemblyReducer, initialAssemblyState);
   const [workspaces, setWorkspaces] = useState<WorkspaceNode[]>(() => loadWorkspaces());
+  // Mirrors the latest workspaces for callbacks that must stay identity-stable.
+  const workspacesRef = useRef(workspaces);
+  workspacesRef.current = workspaces;
   const [selectedDocId, setSelectedDocId] = useState('doc-assembly');
   const [expanded, setExpanded] = useState<Set<string>>(
     () => new Set(['ws-demo', 'folder-projects', 'folder-drivetrain']),
@@ -142,9 +150,20 @@ export function App() {
     return () => controllerRef.current?.abort();
   }, [load]);
 
-  const selectPart = useCallback((partId: string | null) => {
-    dispatch({type: 'select', selection: partId ? {kind: 'part', partId} : {kind: 'assembly'}});
-  }, []);
+  const selectPart = useCallback(
+    (partId: string | null) => {
+      dispatch({type: 'select', selection: partId ? {kind: 'part', partId} : {kind: 'assembly'}});
+      if (!partId) return;
+      // Reveal the matching component row and every ancestor folder.
+      setExpanded((previous) => {
+        const next = new Set(previous);
+        for (const id of ancestorsOf(workspacesRef.current, 'doc-assembly')) next.add(id);
+        next.add('doc-assembly');
+        return next;
+      });
+    },
+    [],
+  );
 
   const handlePick = useCallback((partId: string | null) => selectPart(partId), [selectPart]);
 
@@ -167,7 +186,9 @@ export function App() {
   const openDocument = (row: {id: string; partIds: string[]}) => {
     setSelectedDocId(row.id);
     setExpanded((previous) => new Set([...previous, ...ancestorsOf(workspaces, row.id)]));
-    if (row.partIds.length) selectPart(row.partIds[0]);
+    // Opening a document selects the whole assembly; components are chosen
+    // explicitly from the tree, viewport, BOM or inspector.
+    dispatch({type: 'select', selection: {kind: 'assembly'}});
   };
 
   const addWorkspace = () => {
@@ -308,7 +329,8 @@ export function App() {
             onRenameWorkspace={renameWorkspace}
             onDelete={deleteFolder}
             onDeleteWorkspace={deleteWorkspace}
-            />
+            components={ASSEMBLY_COMPONENTS}
+          />
           </aside>
           <SidebarResizer width={sidebarWidth} min={SIDEBAR_MIN} max={SIDEBAR_MAX} onWidth={setSidebarWidth} />
         </div>
@@ -352,7 +374,6 @@ export function App() {
               onSelect={selectPart}
               onToggleVisibility={(partId) => dispatch({type: 'toggle-visibility', partId})}
               onShow={(partId) => dispatch({type: 'show', partId})}
-              onIsolate={(partId) => handleIsolate(state.isolatedPartId === partId ? null : partId)}
             />
           </section>
           <ChatDock state={state} />

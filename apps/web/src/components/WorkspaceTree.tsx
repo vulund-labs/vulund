@@ -2,6 +2,7 @@ import {useEffect, useRef, useState, type KeyboardEvent} from 'react';
 import {
   Boxes,
   ChevronDown,
+  CircleDot,
   ChevronRight,
   FileBox,
   FileCog,
@@ -39,6 +40,8 @@ interface WorkspaceTreeProps {
   onRenameWorkspace: (id: string) => void;
   onDelete: (id: string) => void;
   onDeleteWorkspace: (id: string) => void;
+  /** Component nodes shown beneath an expanded assembly document. */
+  components: Record<string, Array<{id: string; name: string}>>;
 }
 
 interface MenuState {
@@ -69,12 +72,14 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
     onRenameWorkspace,
     onDelete,
     onDeleteWorkspace,
+    components,
   } = props;
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [focusedId, setFocusedId] = useState<string>(selectedDocId);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
-  const rows = buildRows(workspaces, expanded, filter);
+  const rows = buildRows(workspaces, expanded, filter, components);
+  const selectedPartId = state.selection.kind === 'part' ? state.selection.partId : null;
   const focusedIndex = Math.max(0, rows.findIndex((row) => row.id === focusedId));
 
   useEffect(() => {
@@ -192,20 +197,27 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
       <ul className="tree" role="tree" aria-label="Workspace tree" onKeyDown={handleKeyDown}>
         {rows.map((row, index) => {
           const isDoc = row.kind === 'assembly' || row.kind === 'part';
+          const isComponent = row.kind === 'component';
           const isOpenDoc = row.kind === 'assembly' && row.id === selectedDocId;
+          const componentSelected = isComponent && row.partId === selectedPartId;
           const inPath = isOpenDoc || ancestors.includes(row.id);
-          const hiddenPart = isDoc && row.partIds.some((id) => !isVisible(state, id));
+          // Exactly one node reflects the shared selection: the selected
+          // component when one is selected, otherwise the open document.
+          const selectionNodeSelected = isComponent
+            ? componentSelected
+            : selectedPartId === null && isOpenDoc;
+          const hiddenPart = isComponent && row.partId ? !isVisible(state, row.partId) : false;
           return (
             <li
               key={row.id}
               role="treeitem"
               aria-level={row.depth + 1}
-              aria-selected={isDoc ? row.id === selectedDocId : inPath}
+              aria-selected={selectionNodeSelected}
               aria-expanded={row.hasChildren ? row.expanded : undefined}
             >
               <div
                 id={`ws-row-${row.id}`}
-                className={`tree-row ${isOpenDoc ? 'is-selected' : ''} ${inPath && !isOpenDoc ? 'is-path' : ''}`}
+                className={`tree-row ${selectionNodeSelected ? 'is-selected' : ''} ${(inPath || (isComponent && !componentSelected)) ? 'is-path' : ''}`}
                 style={{paddingInlineStart: `${0.25 + row.depth * 0.72}rem`}}
               >
                 {row.hasChildren ? (
@@ -232,6 +244,7 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
                     setFocusedId(row.id);
                     if (row.kind === 'workspace' || row.kind === 'folder') openMenu(row, event.currentTarget);
                     else if (row.kind === 'assembly') onOpenDocument(row);
+                    else if (row.kind === 'component' && row.partId) onSelectPart(row.partId);
                     else if (row.partIds[0]) onSelectPart(row.partIds[0]);
                   }}
                 >
@@ -242,6 +255,8 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
                       row.expanded ? <FolderOpen size={13} /> : <Folder size={13} />
                     ) : row.kind === 'assembly' ? (
                       <FileBox size={13} />
+                    ) : row.kind === 'component' ? (
+                      <CircleDot size={13} />
                     ) : (
                       <FileCog size={13} />
                     )}

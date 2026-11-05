@@ -139,6 +139,49 @@ test('occluded components are not reported as pickable from other views', async 
   }
 });
 
+test('a mesh click selects the same component in the tree, BOM and inspector', async ({page}) => {
+  await openWorkspace(page);
+  // Expand the assembly document so its component rows are visible.
+  await expect(page.getByTestId('chevron-doc-assembly')).toBeVisible();
+  await page.getByTestId('chevron-doc-assembly').click();
+  const componentRow = page.locator('li[role="treeitem"]:has(#assembly-node-planet-gear-1)');
+  await expect(componentRow).toHaveCount(1);
+
+  // Real canvas pick of Planet gear 1.
+  await clickPartOnCanvas(page, 'planet-gear-1');
+  await expect(page.getByTestId('selection-id')).toHaveText('planet-gear-1');
+  await expect(page.getByTestId('selection-name')).toHaveText('Planet gear 1');
+  // Tree highlights the component, not just the document.
+  await expect(componentRow).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('li[role="treeitem"]:has(#assembly-node-doc-assembly)')).toHaveAttribute(
+    'aria-selected',
+    'false',
+  );
+  // BOM row and inspector agree.
+  await expect(page.getByTestId('parts-list-row-planet-gear-1')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[aria-pressed="true"][data-testid^="parts-list-row-"]')).toHaveCount(1);
+
+  // A component click in the tree selects that same mesh everywhere.
+  await page.locator('#assembly-node-planet-pin-3').click();
+  await expect(page.getByTestId('selection-id')).toHaveText('planet-pin-3');
+  await expect(page.getByTestId('parts-list-row-planet-pin-3')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('li[role="treeitem"]:has(#assembly-node-planet-pin-3)')).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+
+  // Opening the document selects the whole assembly, which highlights the
+  // document node and clears the component highlight.
+  await page.locator('#assembly-node-doc-assembly').click();
+  await expect(page.locator('li[role="treeitem"]:has(#assembly-node-doc-assembly)')).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(
+    page.locator('li[role="treeitem"]:has(#assembly-node-planet-pin-3)'),
+  ).toHaveAttribute('aria-selected', 'false');
+});
+
 test('parts list and tree clicks also drive the shared selection', async ({page}) => {
   await openWorkspace(page);
   await page.getByTestId('parts-list-row-ring-gear').click();
@@ -190,19 +233,21 @@ test('isolate and visibility hide and restore component instances', async ({page
   await clickPartOnCanvas(page, 'sun-gear');
   await expectSharedSelection(page, 'Sun gear');
 
-  // Clear, labelled visibility controls live in each BOM row.
-  await expect(page.getByRole('row', {name: /Sun gear/}).getByRole('button', {name: 'Hide Sun gear'})).toBeVisible();
-  await expect(page.getByRole('row', {name: /Sun gear/}).getByRole('button', {name: 'Isolate Sun gear'})).toBeVisible();
+  // One clear visibility control per BOM row; isolate lives in the inspector.
+  const sunRow = page.getByRole('row', {name: /Sun gear/});
+  await expect(sunRow.getByRole('button', {name: 'Hide Sun gear'})).toBeVisible();
+  await expect(sunRow.getByRole('button')).toHaveCount(2); // visibility + row header button
+  await expect(page.getByTestId('selection-actions').getByRole('button', {name: 'Isolate'})).toBeVisible();
 
-  // Isolate from the parts grid row action.
-  await page.getByRole('row', {name: /Sun gear/}).getByRole('button', {name: 'Isolate Sun gear'}).click();
+  // Isolate from the selection inspector.
+  await page.getByTestId('selection-actions').getByRole('button', {name: 'Isolate'}).click();
   await expect(page.getByTestId('viewer-selection')).toContainText('1/9 visible');
   await expect(page.getByTestId('selection-visibility')).toHaveText('Isolated');
   await expect(page.getByTestId('viewport-part-sun-gear')).toBeVisible();
   await expect(page.locator('[data-testid^="viewport-part-"]')).toHaveCount(1);
 
-  // Stop isolating restores every part (grid and inspector both offer it).
-  await page.getByRole('row', {name: /Sun gear/}).getByRole('button', {name: 'Stop isolating Sun gear'}).click();
+  // Stop isolating restores every part.
+  await page.getByTestId('selection-actions').getByRole('button', {name: 'Stop isolate'}).click();
   await expect(page.getByTestId('viewer-selection')).toContainText('9/9 visible');
   await expect(page.locator('[data-testid^="viewport-part-"]')).toHaveCount(9);
 
@@ -223,7 +268,7 @@ test('isolate and visibility hide and restore component instances', async ({page
 test('Show during isolation reveals a part instead of silently hiding it', async ({page}) => {
   await openWorkspace(page);
   await page.getByTestId('parts-list-row-sun-gear').click();
-  await page.getByRole('row', {name: /Sun gear/}).getByRole('button', {name: 'Isolate Sun gear'}).click();
+  await page.getByTestId('selection-actions').getByRole('button', {name: 'Isolate'}).click();
   await expect(page.getByTestId('viewer-selection')).toContainText('1/9 visible');
   await expect(page.getByTestId('parts-list-state-ring-gear')).toHaveText('Hidden by isolation');
 
@@ -240,7 +285,7 @@ test('Show during isolation reveals a part instead of silently hiding it', async
   await expect(page.getByTestId('parts-list-state-planet-pin-1')).toHaveText('Visible');
 });
 
-test('row visibility and isolate buttons activate with Enter and Space', async ({page}) => {
+test('row visibility and inspector isolate actions activate with Enter and Space', async ({page}) => {
   await openWorkspace(page);
   const row = page.getByRole('row', {name: /Ring gear/});
   await page.getByTestId('parts-list-row-ring-gear').click();
@@ -254,13 +299,14 @@ test('row visibility and isolate buttons activate with Enter and Space', async (
   await expect(page.getByTestId('viewport-part-ring-gear')).toHaveCount(0);
   await expectSharedSelection(page, 'Ring gear');
 
-  // Space on the Isolate button isolates the part.
+  // Space on the Show button reveals it again.
   const show = row.getByRole('button', {name: 'Show Ring gear'});
   await show.focus();
   await page.keyboard.press('Space');
   await expect(page.getByTestId('parts-list-state-ring-gear')).toHaveText('Visible');
 
-  const isolate = row.getByRole('button', {name: 'Isolate Ring gear'});
+  // Isolate is a labelled inspector action and must also work from the keyboard.
+  const isolate = page.getByTestId('selection-actions').getByRole('button', {name: 'Isolate'});
   await isolate.focus();
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('viewer-selection')).toContainText('1/9 visible');
@@ -932,7 +978,8 @@ test('workspace tree filters documents and keeps the selection intact', async ({
   await page.getByTestId('parts-list-row-ring-gear').click();
   await expectSharedSelection(page, 'Ring gear');
   await page.getByTestId('tree-search').fill('');
-  await expect(tree.getByRole('treeitem')).toHaveCount(6);
+  // workspace + 2 folders + 3 documents + 9 component rows under the assembly.
+  await expect(tree.getByRole('treeitem')).toHaveCount(15);
   // The open assembly document stays selected in the workspace tree.
   await expect(page.locator('#assembly-node-doc-assembly')).toHaveCount(1);
   await expect(page.getByTestId('selection-name')).toHaveText('Ring gear');

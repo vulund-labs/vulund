@@ -67,7 +67,7 @@ export function SelectionOutputs({state, onIsolate, onToggleVisibility}: Selecti
               <dd>Not available — analysis planned</dd>
             </div>
           </dl>
-          <div className="selection-actions">
+          <div className="selection-actions" data-testid="selection-actions">
             <button
               type="button"
               className="text-button icon-text"

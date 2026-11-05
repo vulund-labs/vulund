@@ -1,4 +1,4 @@
-import {Circle, CircleDashed, Disc, Eye, EyeOff, Focus, Hexagon, Pin} from 'lucide-react';
+import {Circle, CircleDashed, Disc, Eye, EyeOff, Hexagon, Pin} from 'lucide-react';
 import {assemblyParts} from '../data/assembly';
 import type {AssemblyState} from '../assembly/state';
 import {isVisible} from '../assembly/AssemblyViewer';
@@ -8,7 +8,6 @@ interface PartsListProps {
   onSelect: (partId: string) => void;
   onToggleVisibility: (partId: string) => void;
   onShow: (partId: string) => void;
-  onIsolate: (partId: string) => void;
 }
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -28,7 +27,7 @@ const CATEGORY_ICON: Record<string, typeof Disc> = {
 };
 
 /** Dense parts/BOM grid; every row shares the one selection state. */
-export function PartsList({state, onSelect, onToggleVisibility, onShow, onIsolate}: PartsListProps) {
+export function PartsList({state, onSelect, onToggleVisibility, onShow}: PartsListProps) {
   const selectedId = state.selection.kind === 'part' ? state.selection.partId : null;
   const visibleCount = assemblyParts.filter((part) => isVisible(state, part.id)).length;
   return (
@@ -107,16 +106,6 @@ export function PartsList({state, onSelect, onToggleVisibility, onShow, onIsolat
                       onClick={() => (visible ? onToggleVisibility(part.id) : onShow(part.id))}
                     >
                       {visible ? <Eye size={13} aria-hidden="true" /> : <EyeOff size={13} aria-hidden="true" />}
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-toggle"
-                      aria-pressed={isolated}
-                      aria-label={`${isolated ? 'Stop isolating' : 'Isolate'} ${part.name}`}
-                      title={isolated ? 'Stop isolating' : 'Isolate part'}
-                      onClick={() => onIsolate(part.id)}
-                    >
-                      <Focus size={13} aria-hidden="true" />
                     </button>
                   </td>
                 </tr>

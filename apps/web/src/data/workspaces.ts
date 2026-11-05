@@ -190,7 +190,9 @@ export function ancestorsOf(workspaces: WorkspaceNode[], entryId: string): strin
 /** Rows for rendering, honouring expanded folders and a filter query. */
 export interface TreeRow {
   id: string;
-  kind: 'workspace' | 'folder' | DocKind;
+  kind: 'workspace' | 'folder' | DocKind | 'component';
+  /** For component rows: the part instance id used by the shared selection. */
+  partId?: string;
   name: string;
   depth: number;
   hasChildren: boolean;
@@ -200,11 +202,21 @@ export interface TreeRow {
   partIds: string[];
 }
 
+export interface ComponentNode {
+  id: string;
+  name: string;
+}
+
+/**
+ * Rows for the workspace tree. Components of an expanded assembly document are
+ * appended directly beneath it so the tree shares the one selection state with
+ * the viewport, BOM and inspector.
+ */
 export function buildRows(
   workspaces: WorkspaceNode[],
   expanded: Set<string>,
   filter = '',
-  matches: (row: TreeRow) => boolean = () => true,
+  components: Record<string, ComponentNode[]> = {},
 ): TreeRow[] {
   const rows: TreeRow[] = [];
   const needle = filter.trim().toLowerCase();
@@ -212,7 +224,8 @@ export function buildRows(
 
   const walk = (entries: WorkspaceEntry[], depth: number, parentId: string) => {
     for (const entry of entries) {
-      const hasChildren = entry.kind === 'folder' && entry.children.length > 0;
+      const hasComponents = entry.kind === 'assembly' && (components[entry.id]?.length ?? 0) > 0;
+      const hasChildren = (entry.kind === 'folder' && entry.children.length > 0) || hasComponents;
       const isExpanded = expanded.has(entry.id) || Boolean(needle);
       const row: TreeRow = {
         id: entry.id,
@@ -228,6 +241,23 @@ export function buildRows(
       if (!subtreeMatches) continue;
       rows.push(row);
       if (entry.kind === 'folder' && isExpanded) walk(entry.children, depth + 1, entry.id);
+      if (entry.kind === 'assembly' && isExpanded) {
+        const parts = components[entry.id] ?? [];
+        for (const component of parts) {
+          if (!matchesFilter(component.name)) continue;
+          rows.push({
+            id: component.id,
+            kind: 'component',
+            name: component.name,
+            depth: depth + 1,
+            hasChildren: false,
+            expanded: false,
+            parentId: entry.id,
+            partIds: [component.id],
+            partId: component.id,
+          });
+        }
+      }
     }
   };
 
@@ -246,7 +276,7 @@ export function buildRows(
     });
     if (expandedState) walk(workspace.children, 1, workspace.id);
   }
-  return rows.filter(matches);
+  return rows;
 }
 
 function subtreeHasMatch(node: WorkspaceNode | FolderNode, matchesName: (name: string) => boolean): boolean {
