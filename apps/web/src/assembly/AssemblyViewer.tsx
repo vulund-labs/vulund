@@ -1,14 +1,39 @@
-import {useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent} from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import * as THREE from 'three';
 import {DEMO_ASSET, assemblyParts} from '../data/assembly';
 import {AssemblyScene, type RendererStats} from './scene';
 import type {AssemblyState} from './state';
+import type {NavigationPreset, ViewerTool} from './navigation';
 
 interface ViewerProps {
   state: AssemblyState;
   onPick: (partId: string | null) => void;
   onViewerReady: (ready: boolean) => void;
-  onDisplayMode?: never;
+  preset: NavigationPreset;
+  tool: ViewerTool;
+  onTool: (tool: ViewerTool) => void;
+}
+
+/**
+ * Returns a manual drag intent when the preset needs a per-press override
+ * (Ctrl/Shift + middle), or null to let camera-controls handle the drag.
+ */
+function manualIntentFor(
+  scene: AssemblyScene,
+  event: globalThis.PointerEvent,
+): {intent: ViewerTool} | null {
+  if (event.button !== 1) return null;
+  const modified = event.ctrlKey || event.metaKey || event.shiftKey;
+  if (!modified) return null;
+  const intent = scene.resolveIntent(event, 'middle');
+  return intent ? {intent} : null;
 }
 
 type LoadState = {status: 'loading'} | {status: 'ready'} | {status: 'error'; message: string};
@@ -36,6 +61,7 @@ interface ViewerHook {
   triangles: () => number;
   settled: () => Promise<void>;
   orthoHeight: () => number;
+  gizmoTips: () => Array<{axis: string; x: number; y: number}>;
 }
 
 /**
@@ -43,13 +69,17 @@ interface ViewerHook {
  * reducer owns selection/visibility/explosion, and camera-controls owns the
  * camera so standard views and fit can animate smoothly.
  */
-export function AssemblyViewer({state, onPick, onViewerReady}: ViewerProps) {
+export function AssemblyViewer({state, onPick, onViewerReady, preset, tool, onTool}: ViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sceneRef = useRef<AssemblyScene | null>(null);
   const [load, setLoad] = useState<LoadState>({status: 'loading'});
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<RendererStats | null>(null);
   const [triangles, setTriangles] = useState(0);
+  const manualDragRef = useRef<{intent: ViewerTool; pointerId: number; x: number; y: number} | null>(null);
+  const leftDragRef = useRef<{pointerId: number; x: number; y: number; moved: boolean} | null>(null);
+  const gizmoHoverRef = useRef<string | null>(null);
+  const [gizmoAxis, setGizmoAxis] = useState<string | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -64,26 +94,72 @@ export function AssemblyViewer({state, onPick, onViewerReady}: ViewerProps) {
     sceneRef.current = scene;
     scene.resize();
 
-    const resize = () => scene.resize();
+    // Refit once after the workbench settles its final viewport size, so the
+    // opening framing is not computed against the pre-layout canvas.
+    let pendingRefit: number | null = null;
+    const scheduleRefit = () => {
+      if (pendingRefit !== null) window.clearTimeout(pendingRefit);
+      pendingRefit = window.setTimeout(() => {
+        pendingRefit = null;
+        void (async () => {
+          await scene.fit({visibleIds: assemblyParts.map((part) => part.id), animate: false});
+          await scene.setStandardView('iso', false);
+        })();
+      }, 120);
+    };
+    const resize = () => {
+      if (scene.resize()) scheduleRefit();
+    };
     window.addEventListener('resize', resize);
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
 
-    // Modifiers must be read before camera-controls' own native pointerdown
-    // handler starts the drag, so listen in the capture phase.
-    const syncModifiers = (event: Event) => {
-      const source = event as {ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean};
-      scene.setModifiers(source);
+    // Modified middle drags are intercepted in the capture phase, before
+    // camera-controls can start its own drag, and driven explicitly instead.
+    const onCapturePointerDown = (nativeEvent: Event) => {
+      const event = nativeEvent as globalThis.PointerEvent;
+      const manual = manualIntentFor(scene, event);
+      if (manual) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        manualDragRef.current = {intent: manual.intent, pointerId: event.pointerId, x: event.clientX, y: event.clientY};
+        scene.beginManualDrag(manual.intent);
+      }
     };
-    const clearModifiers = () => scene.setModifiers({});
-    canvas.addEventListener('pointerdown', syncModifiers, {capture: true});
-    canvas.addEventListener('pointermove', syncModifiers, {capture: true});
-    window.addEventListener('keydown', syncModifiers, {capture: true});
-    window.addEventListener('keyup', syncModifiers, {capture: true});
-    // Pointer moves outside the canvas (e.g. over a scrollbar) still need the
-    // current modifier state to match the drag that started on the canvas.
-    window.addEventListener('pointermove', syncModifiers, {capture: true});
-    window.addEventListener('blur', clearModifiers);
+    const onCapturePointerMove = (nativeEvent: Event) => {
+      const event = nativeEvent as globalThis.PointerEvent;
+      const drag = manualDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      scene.dragBy(drag.intent, event.clientX - drag.x, event.clientY - drag.y);
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+    };
+    const onCapturePointerUp = (nativeEvent: Event) => {
+      const event = nativeEvent as globalThis.PointerEvent;
+      const current = manualDragRef.current;
+      if (!current || current.pointerId !== event.pointerId) return;
+      manualDragRef.current = null;
+      scene.endManualDrag();
+    };
+    canvas.addEventListener('pointerdown', onCapturePointerDown, {capture: true});
+    canvas.addEventListener('pointermove', onCapturePointerMove, {capture: true});
+    canvas.addEventListener('pointerup', onCapturePointerUp, {capture: true});
+    canvas.addEventListener('pointercancel', onCapturePointerUp, {capture: true});
+    // The viewer owns its context menu so right-drag can pan.
+    const onContextMenu = (event: MouseEvent) => event.preventDefault();
+    canvas.addEventListener('contextmenu', onContextMenu);
+
+    // Trackpad scroll is a pan in that preset; ctrl+wheel is the browser's
+    // pinch gesture and must always zoom (MDN WheelEvent.ctrlKey).
+    const onWheel = (nativeEvent: Event) => {
+      const event = nativeEvent as globalThis.WheelEvent;
+      if (scene.handleWheel(event.deltaY, event.clientX, event.clientY, event.ctrlKey)) {
+        event.preventDefault();
+      }
+    };
+    canvas.addEventListener('wheel', onWheel, {passive: false});
 
     let cancelled = false;
     scene
@@ -97,6 +173,8 @@ export function AssemblyViewer({state, onPick, onViewerReady}: ViewerProps) {
         setTriangles(scene.getTriangleCount());
         onViewerReady(true);
         await scene.fit({visibleIds: assemblyParts.map((part) => part.id), animate: false});
+        // Open on a readable isometric view rather than camera-controls' default.
+        await scene.setStandardView('iso', false);
         setStats(scene.getStats());
       })
       .catch((cause: unknown) => {
@@ -107,15 +185,15 @@ export function AssemblyViewer({state, onPick, onViewerReady}: ViewerProps) {
 
     return () => {
       cancelled = true;
-      clearModifiers();
+      if (pendingRefit !== null) window.clearTimeout(pendingRefit);
       observer.disconnect();
       window.removeEventListener('resize', resize);
-      canvas.removeEventListener('pointerdown', syncModifiers, {capture: true});
-      canvas.removeEventListener('pointermove', syncModifiers, {capture: true});
-      window.removeEventListener('keydown', syncModifiers, {capture: true});
-      window.removeEventListener('keyup', syncModifiers, {capture: true});
-      window.removeEventListener('pointermove', syncModifiers, {capture: true});
-      window.removeEventListener('blur', clearModifiers);
+      canvas.removeEventListener('pointerdown', onCapturePointerDown, {capture: true});
+      canvas.removeEventListener('pointermove', onCapturePointerMove, {capture: true});
+      canvas.removeEventListener('pointerup', onCapturePointerUp, {capture: true});
+      canvas.removeEventListener('pointercancel', onCapturePointerUp, {capture: true});
+      canvas.removeEventListener('contextmenu', onContextMenu);
+      canvas.removeEventListener('wheel', onWheel);
       scene.dispose();
       if (sceneRef.current === scene) sceneRef.current = null;
     };
@@ -143,6 +221,16 @@ export function AssemblyViewer({state, onPick, onViewerReady}: ViewerProps) {
     );
     setStats(scene.getStats());
   }, [state, load.status]);
+
+  useEffect(() => {
+    if (load.status !== 'ready') return;
+    sceneRef.current?.setPreset(preset);
+  }, [preset, load.status]);
+
+  useEffect(() => {
+    if (load.status !== 'ready') return;
+    sceneRef.current?.setTool(tool);
+  }, [tool, load.status]);
 
   useEffect(() => {
     if (load.status !== 'ready') return;
@@ -199,22 +287,23 @@ export function AssemblyViewer({state, onPick, onViewerReady}: ViewerProps) {
       stats: () => scene.getStats(),
       triangles: () => scene.getTriangleCount(),
       orthoHeight: () => scene.getOrthoHeight(),
+      gizmoTips: () => scene.gizmoTipPoints(),
+      /**
+       * Resolves once the camera state stops changing. Polling the snapshot is
+       * deterministic under load, unlike counting rendered frames (an idle
+       * viewer correctly renders none).
+       */
       settled: async () => {
-        await new Promise<void>((resolve) => {
-          let last = -1;
-          let stable = 0;
-          const tick = () => {
-            const frames = scene.getStats().frames;
-            if (frames === last) stable += 1;
-            else {
-              stable = 0;
-              last = frames;
-            }
-            if (stable >= 3) resolve();
-            else requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
-        });
+        const deadline = performance.now() + 4000;
+        let previous = JSON.stringify(scene.getCameraSnapshot());
+        let stable = 0;
+        while (performance.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          const current = JSON.stringify(scene.getCameraSnapshot());
+          stable = current === previous ? stable + 1 : 0;
+          previous = current;
+          if (stable >= 4) return;
+        }
       },
     };
     (window as unknown as {__vulundViewer?: ViewerHook}).__vulundViewer = hook;
@@ -230,30 +319,63 @@ export function AssemblyViewer({state, onPick, onViewerReady}: ViewerProps) {
     if (hook && scene) hook.screenPointFor = (partId: string) => scene.screenPointFor(partId);
   }, [load.status]);
 
-  const drag = useRef<{id: number; button: number; x: number; y: number; moved: boolean} | null>(null);
-  const middleMoved = useRef(false);
-
-  function handlePointerDown(event: PointerEvent<HTMLCanvasElement>) {
+  /** Left drag either selects (on release) or drives the active visible tool. */
+  function handlePointerDown(event: ReactPointerEvent<HTMLCanvasElement>) {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    // Gizmo clicks never reach camera-controls.
+    // Gizmo axis clicks act immediately and never start a selection drag.
     if (event.button === 0) {
-      drag.current = {id: event.pointerId, button: 0, x: event.clientX, y: event.clientY, moved: false};
-    } else if (event.button === 1) {
-      middleMoved.current = false;
+      const gizmoHit = scene.pickGizmo(event.clientX, event.clientY);
+      if (gizmoHit) {
+        event.preventDefault();
+        void scene.goToAxis(gizmoHit.direction);
+        return;
+      }
     }
-    if (event.button === 1) event.preventDefault();
+    if (event.button !== 0) return;
+    const intent = scene.resolveIntent(event, 'left');
+    leftDragRef.current = {pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false};
+    if (intent) {
+      event.currentTarget.setPointerCapture(event.pointerId);
+      scene.beginManualDrag(intent);
+    }
   }
 
-  function handlePointerMove(event: PointerEvent<HTMLCanvasElement>) {
-    if (event.button === 1) middleMoved.current = true;
-    const current = drag.current;
-    if (!current || current.id !== event.pointerId) return;
-    if (Math.abs(event.clientX - current.x) + Math.abs(event.clientY - current.y) > 3) current.moved = true;
+  function handlePointerMove(event: ReactPointerEvent<HTMLCanvasElement>) {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const drag = leftDragRef.current;
+    if (drag && drag.pointerId === event.pointerId) {
+      if (Math.abs(event.clientX - drag.x) + Math.abs(event.clientY - drag.y) > 3) drag.moved = true;
+      if (scene.isManualDragging()) scene.dragBy(scene.getTool(), event.clientX - drag.x, event.clientY - drag.y);
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      return;
+    }
+    // Gizmo hover highlight (only repaints when the axis actually changes).
+    const hit = scene.pickGizmo(event.clientX, event.clientY);
+    const axis = hit?.axis ?? null;
+    if (axis !== gizmoHoverRef.current) {
+      gizmoHoverRef.current = axis;
+      scene.hoverGizmo(axis);
+      setGizmoAxis(axis);
+    }
   }
 
-  function handlePointerUp(event: PointerEvent<HTMLCanvasElement>) {
-    const current = drag.current;
-    drag.current = null;
-    if (!current || current.id !== event.pointerId || current.moved) return;
-    onPick(sceneRef.current?.pick(event.clientX, event.clientY) ?? null);
+  function handlePointerUp(event: ReactPointerEvent<HTMLCanvasElement>) {
+    const scene = sceneRef.current;
+    const drag = leftDragRef.current;
+    leftDragRef.current = null;
+    if (!scene) return;
+    if (drag && scene.isManualDragging()) scene.endManualDrag();
+    if (!drag || drag.pointerId !== event.pointerId || drag.moved) return;
+    onPick(scene.pick(event.clientX, event.clientY));
+  }
+
+  function handleDoubleClick(event: React.MouseEvent<HTMLCanvasElement>) {
+    void sceneRef.current?.fit({visibleIds: visibleParts.map((part) => part.id)});
+    event.preventDefault();
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLCanvasElement>) {
@@ -304,13 +426,22 @@ export function AssemblyViewer({state, onPick, onViewerReady}: ViewerProps) {
         ref={canvasRef}
         className="viewport-canvas"
         data-testid="assembly-canvas"
+        data-projection={state.projection}
         tabIndex={0}
         role="img"
         aria-label={`Assembly viewport, ${state.mode} view, ${visibleParts.length} visible parts. Left click selects a component; middle drag orbits; Ctrl or Cmd middle drag pans; Shift middle drag dollies; wheel zooms.`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerLeave={() => (drag.current = null)}
+        onDoubleClick={handleDoubleClick}
+        onContextMenu={(event) => event.preventDefault()}
+        onPointerLeave={() => {
+          leftDragRef.current = null;
+          if (sceneRef.current?.isManualDragging()) sceneRef.current.endManualDrag();
+          sceneRef.current?.hoverGizmo(null);
+          gizmoHoverRef.current = null;
+          setGizmoAxis(null);
+        }}
         onKeyDown={handleKeyDown}
       />
 
@@ -327,7 +458,7 @@ export function AssemblyViewer({state, onPick, onViewerReady}: ViewerProps) {
         ) : null}
       </div>
 
-      <AxisTriad projection={state.projection} />
+      {/* Keyboard-accessible equivalents for the 3D gizmo. */}
 
       <div className="viewport-hud viewport-hud-bottom">
         <span className="hud-hint">MMB orbit · Ctrl+MMB pan · Shift+MMB dolly · wheel zoom · LMB select · F fit</span>
@@ -370,20 +501,3 @@ export function AssemblyViewer({state, onPick, onViewerReady}: ViewerProps) {
   );
 }
 
-/** Small orthographic axis triad that follows the main camera orientation. */
-function AxisTriad({projection}: {projection: 'perspective' | 'orthographic'}) {
-  const axes: Array<{label: string; transform: string; className: string}> = [
-    {label: 'X', transform: 'translate(26px, 26px)', className: 'axis-x'},
-    {label: 'Y', transform: 'translate(14px, 8px)', className: 'axis-y'},
-    {label: 'Z', transform: 'translate(6px, 34px)', className: 'axis-z'},
-  ];
-  return (
-    <div className="axis-triad" aria-hidden="true" data-testid="axis-triad" data-projection={projection}>
-      {axes.map((axis) => (
-        <span key={axis.label} className={`axis-label ${axis.className}`} style={{transform: axis.transform}}>
-          {axis.label}
-        </span>
-      ))}
-    </div>
-  );
-}

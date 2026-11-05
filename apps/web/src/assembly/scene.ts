@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import CameraControls from 'camera-controls';
 import type {DisplayMode, StandardView} from './state';
+import {OrientationGizmo, type GizmoAxis} from './gizmo';
+import {PRESET_MAP, resolveDragIntent, resolveWheelIntent, type NavigationPreset, type ViewerTool} from './navigation';
 
 CameraControls.install({THREE});
 
@@ -46,7 +48,10 @@ export const STANDARD_VIEW_DIRECTIONS: Record<StandardView, [number, number, num
 
 const HIGHLIGHT = new THREE.Color(0xd9782f);
 const DIMMED = new THREE.Color(0xb9b6ae);
-const BACKGROUND = new THREE.Color(0x2b2d31);
+/** Light engineering canvas: neutral, low-glare, with readable grey edges. */
+const BACKGROUND = new THREE.Color(0xf2f3f1);
+const GRID_MAJOR = new THREE.Color(0xd7d9d5);
+const GRID_MINOR = new THREE.Color(0xe4e6e2);
 
 /**
  * Three.js assembly viewport.
@@ -79,7 +84,11 @@ export class AssemblyScene {
   private frameCount = 0;
   private lastTick = 0;
   private idleFrames = 0;
-  private modifierMiddleAction: 'rotate' | 'truck' | 'dolly' | null = null;
+  private preset: NavigationPreset = 'solidworks';
+  /** Visible tool for presets that use explicit Orbit/Pan/Zoom buttons. */
+  private tool: ViewerTool = 'orbit';
+  private gizmo = new OrientationGizmo();
+  private manualDrag: ViewerTool | null = null;
   private restPositions = new Map<string, THREE.Vector3>();
   private _dir = new THREE.Vector3();
 
@@ -104,8 +113,9 @@ export class AssemblyScene {
     this.cameraControls.draggingSmoothTime = 0.12;
     this.cameraControls.minDistance = 0.01;
     this.cameraControls.maxDistance = 20;
-    this.applyControlMapping();
+    this.applyPreset();
     this.bindControlEvents(this.cameraControls);
+    this.addGrid();
 
     this.resize();
   }
@@ -114,11 +124,27 @@ export class AssemblyScene {
     return Math.min(window.devicePixelRatio || 1, 1.75);
   }
 
+  /** Engineering ground grid; part of the reference frame, not a measurement. */
+  private addGrid() {
+    const grid = new THREE.GridHelper(1, 20, GRID_MAJOR, GRID_MINOR);
+    grid.name = 'reference-grid';
+    grid.position.y = -0.075;
+    (grid.material as THREE.Material).transparent = true;
+    (grid.material as THREE.Material).opacity = 0.9;
+    this.grid = grid;
+    this.scene.add(grid);
+  }
+
+  private grid: THREE.GridHelper | null = null;
+  /** Framing distance from the last fit, reused by standard views. */
+  private fitDistance = 0;
+  private lastFitBox: THREE.Box3 | null = null;
+
   private addLights() {
-    const hemi = new THREE.HemisphereLight(0xe7ecf2, 0x303338, 1.35);
+    const hemi = new THREE.HemisphereLight(0xf5f7fa, 0xbfc3c8, 1.1);
     hemi.position.set(0, 1, 0);
     this.scene.add(hemi);
-    const key = new THREE.DirectionalLight(0xffffff, 2.1);
+    const key = new THREE.DirectionalLight(0xffffff, 1.9);
     key.position.set(2.4, 3.4, 2.2);
     this.scene.add(key);
     const fill = new THREE.DirectionalLight(0xcfd8e6, 0.85);
@@ -126,39 +152,151 @@ export class AssemblyScene {
     this.scene.add(fill);
   }
 
-  /**
-   * CAD input mapping: left selects (handled outside), middle orbits, middle +
-   * Ctrl/Cmd pans, middle + Shift dollies, wheel zooms toward the cursor, and
-   * right-drag pans as a trackpad fallback.
-   */
-  private applyControlMapping() {
-    // Orthographic cameras cannot dolly: ACTION.DOLLY only slides the eye and
-    // leaves the frustum unchanged. ZOOM adjusts the extent, which is what a
-    // CAD user expects from wheel and Shift+middle in that projection.
-    const zoomAction =
-      this.projection === 'orthographic' ? CameraControls.ACTION.ZOOM : CameraControls.ACTION.DOLLY;
-    const middle =
-      this.modifierMiddleAction === 'rotate'
-        ? CameraControls.ACTION.ROTATE
-        : this.modifierMiddleAction === 'truck'
-          ? CameraControls.ACTION.TRUCK
-          : this.modifierMiddleAction === 'dolly'
-            ? zoomAction
-            : CameraControls.ACTION.ROTATE;
-    this.cameraControls.mouseButtons.left = CameraControls.ACTION.NONE;
-    this.cameraControls.mouseButtons.middle = middle;
-    this.cameraControls.mouseButtons.right = CameraControls.ACTION.TRUCK;
-    this.cameraControls.mouseButtons.wheel = zoomAction;
+  setPreset(preset: NavigationPreset) {
+    if (this.preset === preset) return;
+    this.preset = preset;
+    this.tool = 'orbit';
+    this.applyPreset();
   }
 
+  getPreset(): NavigationPreset {
+    return this.preset;
+  }
 
+  setTool(tool: ViewerTool) {
+    if (this.tool === tool) return;
+    this.tool = tool;
+    this.applyPreset();
+  }
 
-  /** Applies Ctrl/Cmd (pan) and Shift (dolly) modifiers to middle-drag. */
-  setModifiers(event: {ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean}) {
-    const next = event.ctrlKey || event.metaKey ? 'truck' : event.shiftKey ? 'dolly' : 'rotate';
-    if (next === this.modifierMiddleAction) return;
-    this.modifierMiddleAction = next;
-    this.applyControlMapping();
+  getTool(): ViewerTool {
+    return this.tool;
+  }
+
+  /** Orthographic cameras zoom via ZOOM; perspective dollies toward the cursor. */
+  private zoomAction() {
+    return this.projection === 'orthographic' ? CameraControls.ACTION.ZOOM : CameraControls.ACTION.DOLLY;
+  }
+
+  /**
+   * Applies the active preset through camera-controls' public mouseButtons API.
+   * Left drag is handled by the viewer for selection or by the active tool;
+   * middle/right mapping comes straight from PRESET_MAP so the hint, the tests
+   * and the behaviour share one source.
+   */
+  private applyPreset() {
+    const mapping = PRESET_MAP[this.preset];
+    const toAction = (intent: ViewerTool | null | undefined) =>
+      intent === 'orbit'
+        ? CameraControls.ACTION.ROTATE
+        : intent === 'pan'
+          ? CameraControls.ACTION.TRUCK
+          : intent === 'zoom'
+            ? this.zoomAction()
+            : CameraControls.ACTION.NONE;
+    const controls = this.cameraControls;
+    controls.mouseButtons.left = CameraControls.ACTION.NONE;
+    controls.mouseButtons.middle = toAction(mapping.middleDrag);
+    controls.mouseButtons.right = toAction(mapping.rightDrag);
+    controls.mouseButtons.wheel =
+      mapping.wheel === 'pan' ? CameraControls.ACTION.TRUCK : this.zoomAction();
+  }
+
+  /**
+   * Resolves a drag start for the adapter. Left-drag tools are applied by the
+   * viewer; middle/right come from camera-controls unless a per-press tool
+   * override is required (ModifierLock-style presets).
+   */
+  resolveIntent(event: {ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean}, button: 'left' | 'middle' | 'right') {
+    return resolveDragIntent(this.preset, event, button, this.tool);
+  }
+
+  resolveWheel(ctrlKey: boolean) {
+    return resolveWheelIntent(this.preset, ctrlKey);
+  }
+
+  /**
+   * Applies the preset's wheel intent. Trackpad uses plain scroll for pan
+   * (camera-controls' mouseButtons cannot express pan-on-wheel there), so the
+   * viewer routes it through camera-controls' public truck() instead.
+   * Returns true when the event was handled manually.
+   */
+  handleWheel(deltaY: number, clientX: number, clientY: number, ctrlKey: boolean): boolean {
+    const intent = resolveWheelIntent(this.preset, ctrlKey);
+    if (intent === 'zoom') {
+      // Ctrl+wheel (pinch) must zoom even in trackpad mode, where plain wheel pans.
+      if (ctrlKey) {
+        this.zoomTowards(clientX, clientY, deltaY);
+        return true;
+      }
+      return false; // let camera-controls apply mouseButtons.wheel
+    }
+    // Pan: convert vertical scroll into a screen-space truck.
+    const speed = Math.max(0.0006, this.cameraControls.distance * 0.0018);
+    void this.cameraControls.truck(0, deltaY * speed, false);
+    this.invalidate();
+    return true;
+  }
+
+  /** Wheel zoom toward the cursor, matching the pointer zoom direction. */
+  private zoomTowards(clientX: number, clientY: number, deltaY: number) {
+    const rect = this.canvas.getBoundingClientRect();
+    const distance = Math.max(0.01, this.cameraControls.distance);
+    const delta = -deltaY * distance * 0.0015;
+    if (this.projection === 'orthographic') {
+      const factor = Math.exp(-deltaY * 0.0015);
+      const next = Math.max(0.05, Math.min(40, this.orthographic.zoom * factor));
+      void this.cameraControls.zoomTo(next, false);
+    } else {
+      // dollyToCursor keeps the point under the pointer stable.
+      this.cameraControls.dollyToCursor = true;
+      void this.cameraControls.dolly(delta, false);
+    }
+    this.invalidate();
+    void clientX;
+    void clientY;
+    void rect;
+  }
+
+  /**
+   * Explicit drag adapter for presets that need a *per-press* override (Ctrl or
+   * Shift + middle). camera-controls reads `mouseButtons` on every move, but
+   * relying on that latching is hard to reason about and has no cancel path, so
+   * the viewer stops the native drag and drives public rotate/truck/dolly calls
+   * directly while the button is held.
+   */
+  beginManualDrag(intent: ViewerTool): void {
+    this.manualDrag = intent;
+    this.cameraControls.enabled = false;
+  }
+
+  dragBy(intent: ViewerTool, dx: number, dy: number): void {
+    if (this.manualDrag !== intent) return;
+    const controls = this.cameraControls;
+    if (intent === 'orbit') {
+      void controls.rotate(-dx * 0.0055, -dy * 0.0055, false);
+    } else if (intent === 'pan') {
+      void controls.truck(dx, dy, false);
+    } else if (this.projection === 'orthographic') {
+      // Orthographic zoom is camera.zoom, not eye distance.
+      const next = Math.max(0.05, Math.min(40, this.orthographic.zoom * Math.exp(-dy * 0.004)));
+      void controls.zoomTo(next, false);
+    } else {
+      const distance = Math.max(0.01, controls.distance);
+      void controls.dolly(dy * distance * 0.004, false);
+    }
+    this.invalidate();
+  }
+
+  endManualDrag(): void {
+    if (!this.manualDrag) return;
+    this.manualDrag = null;
+    this.cameraControls.enabled = true;
+    this.invalidate();
+  }
+
+  isManualDragging(): boolean {
+    return this.manualDrag !== null;
   }
 
   async load(parts: ScenePartInput[], url: string): Promise<void> {
@@ -358,7 +496,7 @@ export class AssemblyScene {
     controls.maxDistance = 20;
     this.bindControlEvents(controls);
     (this as unknown as {cameraControls: CameraControls}).cameraControls = controls;
-    this.applyControlMapping();
+    this.applyPreset();
     this.invalidate();
   }
 
@@ -411,6 +549,17 @@ export class AssemblyScene {
     // Start the loop before awaiting so the transition can progress at all.
     this.invalidate();
     await animation;
+    // fitToBox keeps the current orientation. Normalise it to a fixed isometric
+    // direction so framing is deterministic regardless of prior navigation.
+    const fitTarget = new THREE.Vector3();
+    this.cameraControls.getTarget(fitTarget, true);
+    const isoDir = new THREE.Vector3(1, 0.85, 1).normalize();
+    const isoPos = fitTarget.clone().add(isoDir.multiplyScalar(this.cameraControls.distance));
+    await this.cameraControls.setLookAt(isoPos.x, isoPos.y, isoPos.z, fitTarget.x, fitTarget.y, fitTarget.z, false);
+    // Record the distance camera-controls actually chose, so later standard
+    // views frame the model identically instead of guessing.
+    this.fitDistance = this.cameraControls.distance;
+    this.lastFitBox = box.clone();
     this.invalidate();
   }
 
@@ -442,7 +591,8 @@ export class AssemblyScene {
   /** Smoothly moves to one of the standard views around the current target. */
   async setStandardView(view: StandardView, animate = true): Promise<void> {
     const direction = new THREE.Vector3(...STANDARD_VIEW_DIRECTIONS[view]).normalize();
-    const distance = Math.max(0.08, this.cameraControls.distance);
+    // Prefer the fitted framing distance so a view change never crops the model.
+    const distance = Math.max(0.08, this.fitDistance || this.cameraControls.distance) * 1.05;
     const target = new THREE.Vector3();
     this.cameraControls.getTarget(target, true);
     const position = target.clone().add(direction.multiplyScalar(distance));
@@ -528,6 +678,7 @@ export class AssemblyScene {
     if (cameraMoving || this.needsRender) {
       this.needsRender = false;
       this.renderer.render(this.scene, this.activeCamera());
+      this.renderGizmo();
       this.frameCount += 1;
       if (cameraMoving) this.idleFrames = 0;
     } else {
@@ -548,6 +699,80 @@ export class AssemblyScene {
     controls.removeEventListener('transitionstart', this.onControlsStart);
     controls.dispose();
     this.boundControls = null;
+  }
+
+  /** Gizmo overlay geometry, drawn by the same renderer in its corner viewport. */
+  private renderGizmo() {
+    this.gizmo.syncFrom(this.activeCamera());
+    const pixelSize = Math.round(Math.min(this.canvas.width, this.canvas.height) * 0.22);
+    const size = Math.max(72, Math.min(120, pixelSize));
+    const margin = Math.round(size * 0.18);
+    // Screen space puts the gizmo at the top-right; WebGL's viewport/scissor
+    // origin is bottom-left, so convert the y coordinate once, here.
+    this.gizmo.render(
+      this.renderer,
+      {
+        x: this.canvas.width - size - margin,
+        y: this.canvas.height - size - margin,
+        size,
+      },
+      {viewport: {width: this.canvas.width, height: this.canvas.height}, clearColor: BACKGROUND},
+    );
+  }
+
+  /** Client-space rectangle of the gizmo, for pointer hit testing. */
+  /** Gizmo square in CSS client space, matching where renderGizmo draws it. */
+  gizmoRect(): {left: number; top: number; size: number} {
+    const rect = this.canvas.getBoundingClientRect();
+    const pixelSize = Math.round(Math.min(this.canvas.width, this.canvas.height) * 0.22);
+    const size = Math.max(72, Math.min(120, pixelSize));
+    const margin = Math.round(size * 0.18);
+    const scale = rect.width / Math.max(1, this.canvas.width);
+    const cssSize = size * scale;
+    // Drawn at the top-right: x from the right edge, y from the top edge.
+    return {left: rect.right - cssSize - margin * scale, top: rect.top + margin * scale, size: cssSize};
+  }
+
+  /** Projects each gizmo axis tip to client coordinates (dev/test hook). */
+  gizmoTipPoints(): Array<{axis: string; x: number; y: number}> {
+    const rect = this.gizmoRect();
+    return this.gizmo.projectTips().map((entry) => ({
+      axis: entry.axis,
+      x: rect.left + ((entry.ndc[0] + 1) / 2) * rect.size,
+      y: rect.top + ((1 - entry.ndc[1]) / 2) * rect.size,
+    }));
+  }
+
+  pickGizmo(clientX: number, clientY: number) {
+    return this.gizmo.pick(clientX, clientY, this.gizmoRect());
+  }
+
+  hoverGizmo(axis: GizmoAxis | null) {
+    if (this.gizmo.hover(axis)) this.invalidate();
+  }
+
+  /**
+   * Animates to an axis while preserving the current target. Distance is kept
+   * sensible: at least the fitted extent, at most twice the current distance.
+   */
+  async goToAxis(direction: [number, number, number]): Promise<void> {
+    const target = new THREE.Vector3();
+    this.cameraControls.getTarget(target, true);
+    const dir = new THREE.Vector3(...direction).normalize();
+    const current = Math.max(0.02, this.cameraControls.distance);
+    const position = target.clone().add(dir.multiplyScalar(current));
+    const move = this.cameraControls.setLookAt(
+      position.x,
+      position.y,
+      position.z,
+      target.x,
+      target.y,
+      target.z,
+      true,
+    );
+    this.invalidate();
+    await move;
+    this.invalidate();
   }
 
   resize(): boolean {
@@ -609,6 +834,9 @@ export class AssemblyScene {
     this.parts.clear();
     this.baseColor.clear();
     this.restPositions.clear();
+    this.grid?.geometry.dispose();
+    this.grid?.material && (this.grid.material as THREE.Material).dispose();
+    this.gizmo.dispose();
     this.scene.clear();
     this.renderer.dispose();
   }

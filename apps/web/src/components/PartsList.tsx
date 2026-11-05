@@ -1,3 +1,4 @@
+import {Circle, CircleDashed, Disc, Eye, EyeOff, Focus, Hexagon, Pin} from 'lucide-react';
 import {assemblyParts} from '../data/assembly';
 import type {AssemblyState} from '../assembly/state';
 import {isVisible} from '../assembly/AssemblyViewer';
@@ -18,12 +19,12 @@ const CATEGORY_LABEL: Record<string, string> = {
   pin: 'Pin',
 };
 
-const CATEGORY_ICON: Record<string, string> = {
-  carrier: '▤',
-  ring: '◎',
-  sun: '❋',
-  planet: '⚙',
-  pin: '⌁',
+const CATEGORY_ICON: Record<string, typeof Disc> = {
+  carrier: Hexagon,
+  ring: CircleDashed,
+  sun: Circle,
+  planet: Disc,
+  pin: Pin,
 };
 
 /** Dense parts/BOM grid; every row shares the one selection state. */
@@ -78,7 +79,10 @@ export function PartsList({state, onSelect, onToggleVisibility, onShow, onIsolat
                       onClick={() => onSelect(part.id)}
                     >
                       <span className="part-icon" aria-hidden="true">
-                        {CATEGORY_ICON[part.category]}
+                        {(() => {
+                          const Icon = CATEGORY_ICON[part.category];
+                          return <Icon size={12} strokeWidth={1.9} />;
+                        })()}
                       </span>
                       {part.name}
                     </button>
@@ -99,18 +103,20 @@ export function PartsList({state, onSelect, onToggleVisibility, onShow, onIsolat
                       className="icon-toggle"
                       aria-pressed={!visible}
                       aria-label={`${visible ? 'Hide' : 'Show'} ${part.name}`}
+                      title={visible ? 'Hide part' : 'Show part'}
                       onClick={() => (visible ? onToggleVisibility(part.id) : onShow(part.id))}
                     >
-                      {visible ? '◉' : '◌'}
+                      {visible ? <Eye size={13} aria-hidden="true" /> : <EyeOff size={13} aria-hidden="true" />}
                     </button>
                     <button
                       type="button"
                       className="icon-toggle"
                       aria-pressed={isolated}
                       aria-label={`${isolated ? 'Stop isolating' : 'Isolate'} ${part.name}`}
+                      title={isolated ? 'Stop isolating' : 'Isolate part'}
                       onClick={() => onIsolate(part.id)}
                     >
-                      ⊚
+                      <Focus size={13} aria-hidden="true" />
                     </button>
                   </td>
                 </tr>

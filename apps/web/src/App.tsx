@@ -3,7 +3,24 @@ import {fetchCapabilities, type CapabilitiesResult} from './api/capabilities';
 import {AssemblyViewer} from './assembly/AssemblyViewer';
 import {assemblyParts, partsById} from './data/assembly';
 import {assemblyReducer, initialAssemblyState, type DisplayMode, type StandardView, type ViewMode} from './assembly/state';
-import {AssemblyTree} from './components/AssemblyTree';
+import {WorkspaceTree} from './components/WorkspaceTree';
+import {SidebarResizer} from './components/SidebarResizer';
+import {NavigationControl} from './components/NavigationControl';
+import {usePersistedState, isNumberInRange} from './hooks/usePersistedState';
+import {isNavigationPreset, type NavigationPreset, type ViewerTool} from './assembly/navigation';
+import {
+  ancestorsOf,
+  buildRows,
+  defaultWorkspaces,
+  findFolder,
+  loadWorkspaces,
+  mapTree,
+  saveWorkspaces,
+  type DocumentNode,
+  type FolderNode,
+  type WorkspaceEntry,
+  type WorkspaceNode,
+} from './data/workspaces';
 import {CapabilityStatus} from './components/CapabilityStatus';
 import {ChatDock} from './components/ChatDock';
 import {CommandStrip} from './components/CommandStrip';
@@ -20,8 +37,88 @@ const MODE_DESCRIPTION: Record<ViewMode, string> = {
   exploded: 'Exploded view separates components along display-only directions set by the slider.',
 };
 
+const SIDEBAR_MIN = 200;
+const SIDEBAR_MAX = 440;
+let idCounter = 0;
+const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${(idCounter += 1)}`;
+
+/** Removes entries by id, returning the tree and what was removed. */
+function removeEntries(
+  entries: WorkspaceEntry[],
+  ids: Set<string>,
+): {kept: WorkspaceEntry[]; removedDocs: number; removedFolders: number} {
+  let removedDocs = 0;
+  let removedFolders = 0;
+  const kept: WorkspaceEntry[] = [];
+  for (const entry of entries) {
+    if (ids.has(entry.id)) {
+      if (entry.kind === 'folder') {
+        removedFolders += 1;
+        const countChildren = (child: FolderNode) => {
+          for (const nested of child.children) {
+            if (nested.kind === 'folder') {
+              removedFolders += 1;
+              countChildren(nested);
+            } else removedDocs += 1;
+          }
+        };
+        countChildren(entry);
+        removedDocs += entry.children.filter((child) => child.kind !== 'folder').length;
+      } else removedDocs += 1;
+      continue;
+    }
+    if (entry.kind === 'folder') {
+      const child = removeEntries(entry.children, ids);
+      removedDocs += child.removedDocs;
+      removedFolders += child.removedFolders;
+      kept.push({...entry, children: child.kept});
+    } else kept.push(entry);
+  }
+  return {kept, removedDocs, removedFolders};
+}
+
+function insertFolder(entries: WorkspaceEntry[], parentId: string, folder: FolderNode): WorkspaceEntry[] {
+  return entries.map((entry) =>
+    entry.kind === 'folder'
+      ? entry.id === parentId
+        ? {...entry, children: [...entry.children, folder]}
+        : {...entry, children: insertFolder(entry.children, parentId, folder)}
+      : entry,
+  );
+}
+
+function renameEntry(entries: WorkspaceEntry[], id: string, name: string): WorkspaceEntry[] {
+  return entries.map((entry) => {
+    if (entry.id === id) return {...entry, name};
+    return entry.kind === 'folder' ? {...entry, children: renameEntry(entry.children, id, name)} : entry;
+  });
+}
+
+function firstFolder(workspaces: WorkspaceNode[]): string | null {
+  const row = buildRows(workspaces, new Set(workspaces.flatMap((workspace) => [workspace.id])));
+  return row.find((entry) => entry.kind === 'folder')?.id ?? null;
+}
+
 export function App() {
   const [state, dispatch] = useReducer(assemblyReducer, initialAssemblyState);
+  const [workspaces, setWorkspaces] = useState<WorkspaceNode[]>(() => loadWorkspaces());
+  const [selectedDocId, setSelectedDocId] = useState('doc-assembly');
+  const [expanded, setExpanded] = useState<Set<string>>(
+    () => new Set(['ws-demo', 'folder-projects', 'folder-drivetrain']),
+  );
+  const [filter, setFilter] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [preset, setPreset] = usePersistedState<NavigationPreset>('vulund.nav-preset.v1', 'solidworks', isNavigationPreset);
+  const [tool, setTool] = useState<ViewerTool>('orbit');
+  const [sidebarWidth, setSidebarWidth] = usePersistedState<number>(
+    'vulund.sidebar-width.v1',
+    258,
+    isNumberInRange(SIDEBAR_MIN, SIDEBAR_MAX),
+  );
+
+  useEffect(() => {
+    saveWorkspaces(workspaces);
+  }, [workspaces]);
   const [api, setApi] = useState<LoadState>({status: 'idle'});
   const [viewerReady, setViewerReady] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
@@ -67,6 +164,82 @@ export function App() {
   const selectedName =
     state.selection.kind === 'part' ? partsById.get(state.selection.partId)?.name ?? 'Unknown part' : 'Planetary gearbox';
 
+  const openDocument = (row: {id: string; partIds: string[]}) => {
+    setSelectedDocId(row.id);
+    setExpanded((previous) => new Set([...previous, ...ancestorsOf(workspaces, row.id)]));
+    if (row.partIds.length) selectPart(row.partIds[0]);
+  };
+
+  const addWorkspace = () => {
+    const name = window.prompt('New workspace name', 'Workspace');
+    if (!name?.trim()) return;
+    const id = nextId('ws');
+    setWorkspaces((previous) => [...previous, {id, kind: 'workspace', name: name.trim(), children: []}]);
+    setExpanded((previous) => new Set([...previous, id]));
+    setNotice(`Created workspace “${name.trim()}”.`);
+  };
+
+  const addFolder = (parentId: string) => {
+    const name = window.prompt('New folder name', 'New folder');
+    if (!name?.trim()) return;
+    const folder: FolderNode = {id: nextId('folder'), kind: 'folder', name: name.trim(), children: []};
+    setWorkspaces((previous) =>
+      previous.map((workspace) =>
+        workspace.id === parentId
+          ? {...workspace, children: [...workspace.children, folder]}
+          : {...workspace, children: insertFolder(workspace.children, parentId, folder)},
+      ),
+    );
+    setExpanded((previous) => new Set([...previous, parentId, folder.id]));
+    setNotice(`Created folder “${folder.name}”.`);
+  };
+
+  const renameFolder = (id: string) => {
+    const folder = findFolder(workspaces, id);
+    const name = window.prompt('Rename folder', folder?.name ?? '');
+    if (!name?.trim() || !folder) return;
+    setWorkspaces((previous) => previous.map((workspace) => ({...workspace, children: renameEntry(workspace.children, id, name.trim())})));
+    setNotice(`Renamed folder to “${name.trim()}”.`);
+  };
+
+  const renameWorkspace = (id: string) => {
+    const workspace = workspaces.find((entry) => entry.id === id);
+    const name = window.prompt('Rename workspace', workspace?.name ?? '');
+    if (!name?.trim() || !workspace) return;
+    setWorkspaces((previous) => previous.map((entry) => (entry.id === id ? {...entry, name: name.trim()} : entry)));
+    setNotice(`Renamed workspace to “${name.trim()}”.`);
+  };
+
+  const deleteFolder = (id: string) => {
+    const folder = findFolder(workspaces, id);
+    if (!folder) return;
+    const removed = removeEntries([folder], new Set([id]));
+    const documents = removed.removedDocs;
+    const confirmed = window.confirm(
+      `Delete folder “${folder.name}” and everything inside it? ` +
+        `This permanently removes ${documents} document${documents === 1 ? '' : 's'} and ` +
+        `${removed.removedFolders} nested folder${removed.removedFolders === 1 ? '' : 's'} from this demo workspace.`,
+    );
+    if (!confirmed) return;
+    setWorkspaces((previous) => previous.map((workspace) => ({...workspace, children: removeEntries(workspace.children, new Set([id])).kept})));
+    if (buildRows(workspaces, new Set()).some((row) => row.id === selectedDocId)) {
+      const next = firstFolder(workspaces);
+      if (next) setSelectedDocId(next);
+    }
+    setNotice(`Deleted folder “${folder.name}” and ${documents} document${documents === 1 ? '' : 's'}.`);
+  };
+
+  const deleteWorkspace = (id: string) => {
+    const workspace = workspaces.find((entry) => entry.id === id);
+    if (!workspace) return;
+    const confirmed = window.confirm(
+      `Delete workspace “${workspace.name}” and all of its folders and documents? This cannot be undone in this demo.`,
+    );
+    if (!confirmed) return;
+    setWorkspaces((previous) => previous.filter((entry) => entry.id !== id));
+    setNotice(`Deleted workspace “${workspace.name}”.`);
+  };
+
   return (
     <div className="workbench">
       <header className="app-bar">
@@ -90,8 +263,10 @@ export function App() {
         </div>
       </header>
 
-      <CommandStrip
-        state={state}
+      <div className="command-row">
+        <NavigationControl preset={preset} tool={tool} onPreset={setPreset} onTool={setTool} />
+        <CommandStrip
+          state={state}
         onView={(view: StandardView) => dispatch({type: 'request-view', view})}
         onFit={() => dispatch({type: 'request-fit'})}
         onResetView={() => dispatch({type: 'request-reset-view'})}
@@ -99,18 +274,44 @@ export function App() {
         onDisplay={(display: DisplayMode) => dispatch({type: 'set-display', display})}
         onIsolateSelection={() => handleIsolate(state.isolatedPartId ? null : selectedPartId)}
         onHideSelection={() => selectedPartId && dispatch({type: 'toggle-visibility', partId: selectedPartId})}
-        onShowAll={() => dispatch({type: 'show-all-parts'})}
-      />
+          onShowAll={() => dispatch({type: 'show-all-parts'})}
+        />
+      </div>
 
-      <div className="workbench-body" data-mode={state.mode}>
-        <aside className="rail rail-left" aria-label="Assembly structure">
-          <AssemblyTree
+      <div
+        className="workbench-body"
+        data-mode={state.mode}
+        style={{['--sidebar-width' as string]: `${sidebarWidth}px`}}
+      >
+        <div className="left-column">
+          <aside className="rail rail-left" aria-label="Workspace structure">
+          <WorkspaceTree
+            workspaces={workspaces}
+            expanded={expanded}
+            filter={filter}
             state={state}
-            onSelect={(selection) => dispatch({type: 'select', selection})}
-            onToggleVisibility={(partId) => dispatch({type: 'toggle-visibility', partId})}
-            onIsolate={(partId) => handleIsolate(state.isolatedPartId === partId ? null : partId)}
-          />
-        </aside>
+            selectedDocId={selectedDocId}
+            onFilter={setFilter}
+            onToggleExpanded={(id) =>
+              setExpanded((previous) => {
+                const next = new Set(previous);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                return next;
+              })
+            }
+            onOpenDocument={openDocument}
+            onSelectPart={(partId) => selectPart(partId)}
+            onAddWorkspace={addWorkspace}
+            onAddFolder={addFolder}
+            onRename={renameFolder}
+            onRenameWorkspace={renameWorkspace}
+            onDelete={deleteFolder}
+            onDeleteWorkspace={deleteWorkspace}
+            />
+          </aside>
+          <SidebarResizer width={sidebarWidth} min={SIDEBAR_MIN} max={SIDEBAR_MAX} onWidth={setSidebarWidth} />
+        </div>
 
         <main className="workbench-center" id="main-content">
           <section className="viewport-panel" aria-labelledby="viewer-heading">
@@ -132,7 +333,14 @@ export function App() {
               {MODE_DESCRIPTION[state.mode]}
             </p>
             <div className={`viewport-host ${state.mode === 'list' ? 'is-list' : ''}`}>
-              <AssemblyViewer state={state} onPick={handlePick} onViewerReady={setViewerReady} />
+              <AssemblyViewer
+                state={state}
+                onPick={handlePick}
+                onViewerReady={setViewerReady}
+                preset={preset}
+                tool={tool}
+                onTool={setTool}
+              />
               {!viewerReady ? (
                 <p className="viewer-hint" data-testid="viewer-hint">
                   Preparing the demo viewport. The tree and parts grid remain fully usable.

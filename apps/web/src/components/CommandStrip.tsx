@@ -1,3 +1,16 @@
+import {
+  Box,
+  BoxSelect,
+  Circle,
+  Eye,
+  EyeOff,
+  Focus,
+  Home,
+  Maximize,
+  Square,
+  SquareDashed,
+  View,
+} from 'lucide-react';
 import {DISPLAY_MODES, STANDARD_VIEWS, type AssemblyState, type StandardView} from '../assembly/state';
 
 interface CommandStripProps {
@@ -12,14 +25,14 @@ interface CommandStripProps {
   onShowAll: () => void;
 }
 
-const VIEW_ICONS: Record<StandardView, string> = {
-  iso: '◇',
-  front: '▣',
-  back: '▢',
-  left: '◧',
-  right: '◨',
-  top: '▤',
-  bottom: '▥',
+const VIEW_ICONS: Record<StandardView, typeof Box> = {
+  iso: Box,
+  front: Square,
+  back: SquareDashed,
+  left: SquareDashed,
+  right: SquareDashed,
+  top: Circle,
+  bottom: Circle,
 };
 
 /** Compact command strip grouped into View, Selection and Display. */
@@ -49,14 +62,33 @@ export function CommandStrip({
             data-testid={`view-${view.id}`}
             onClick={() => onView(view.id)}
           >
-            <span aria-hidden="true">{VIEW_ICONS[view.id]}</span>
+            {(() => {
+              const Icon = VIEW_ICONS[view.id];
+              return <Icon size={14} strokeWidth={1.9} aria-hidden="true" />;
+            })()}
           </button>
         ))}
-        <button type="button" className="command-button wide" data-testid="fit-view" onClick={onFit}>
-          Fit
+        <button
+          type="button"
+          className="command-button wide"
+          data-testid="fit-view"
+          title="Fit to view"
+          aria-label="Fit to view"
+          onClick={onFit}
+        >
+          <Maximize size={14} strokeWidth={1.9} aria-hidden="true" />
+          <span>Fit</span>
         </button>
-        <button type="button" className="command-button wide" data-testid="reset-view" onClick={onResetView}>
-          Home
+        <button
+          type="button"
+          className="command-button wide"
+          data-testid="reset-view"
+          title="Home view"
+          aria-label="Home view"
+          onClick={onResetView}
+        >
+          <Home size={14} strokeWidth={1.9} aria-hidden="true" />
+          <span>Home</span>
         </button>
         <button
           type="button"
@@ -66,7 +98,8 @@ export function CommandStrip({
           title="Toggle orthographic / perspective projection"
           onClick={() => onProjection(state.projection === 'perspective' ? 'orthographic' : 'perspective')}
         >
-          {state.projection === 'perspective' ? 'Persp' : 'Ortho'}
+          <View size={14} strokeWidth={1.9} aria-hidden="true" />
+          <span>{state.projection === 'perspective' ? 'Persp' : 'Ortho'}</span>
         </button>
       </div>
 
@@ -78,8 +111,10 @@ export function CommandStrip({
           data-testid="isolate-selection"
           disabled={!partId}
           onClick={onIsolateSelection}
+          title="Isolate selection"
         >
-          Isolate
+          <Focus size={14} strokeWidth={1.9} aria-hidden="true" />
+          <span>Isolate</span>
         </button>
         <button
           type="button"
@@ -87,11 +122,24 @@ export function CommandStrip({
           data-testid="hide-selection"
           disabled={!partId}
           onClick={onHideSelection}
+          title="Hide selection"
         >
-          Hide
+          {state.selection.kind === 'part' && state.hiddenPartIds.includes(state.selection.partId) ? (
+            <EyeOff size={14} strokeWidth={1.9} aria-hidden="true" />
+          ) : (
+            <Eye size={14} strokeWidth={1.9} aria-hidden="true" />
+          )}
+          <span>Hide</span>
         </button>
-        <button type="button" className="command-button wide" data-testid="show-all" onClick={onShowAll}>
-          Show all
+        <button
+          type="button"
+          className="command-button wide"
+          data-testid="show-all"
+          title="Show all parts"
+          onClick={onShowAll}
+        >
+          <BoxSelect size={14} strokeWidth={1.9} aria-hidden="true" />
+          <span>Show all</span>
         </button>
       </div>
 

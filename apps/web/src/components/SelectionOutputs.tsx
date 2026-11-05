@@ -1,3 +1,4 @@
+import {Eye, EyeOff, Focus, FocusIcon} from 'lucide-react';
 import {partsById} from '../data/assembly';
 import type {AssemblyState} from '../assembly/state';
 
@@ -67,10 +68,22 @@ export function SelectionOutputs({state, onIsolate, onToggleVisibility}: Selecti
             </div>
           </dl>
           <div className="selection-actions">
-            <button type="button" className="text-button" onClick={() => onToggleVisibility(part.id)}>
+            <button
+              type="button"
+              className="text-button icon-text"
+              title={hidden ? 'Show part in viewport' : 'Hide part from viewport'}
+              onClick={() => onToggleVisibility(part.id)}
+            >
+              {hidden ? <Eye size={13} aria-hidden="true" /> : <EyeOff size={13} aria-hidden="true" />}
               {hidden ? 'Show part' : 'Hide part'}
             </button>
-            <button type="button" className="text-button" onClick={() => onIsolate(isolated ? null : part.id)}>
+            <button
+              type="button"
+              className="text-button icon-text"
+              title={isolated ? 'Stop isolating' : 'Isolate this part'}
+              onClick={() => onIsolate(isolated ? null : part.id)}
+            >
+              {isolated ? <FocusIcon size={13} aria-hidden="true" /> : <Focus size={13} aria-hidden="true" />}
               {isolated ? 'Stop isolate' : 'Isolate'}
             </button>
           </div>

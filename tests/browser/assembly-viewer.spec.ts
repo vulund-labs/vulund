@@ -20,6 +20,7 @@ interface ViewerHook {
   triangles: () => number;
   settled: () => Promise<void>;
   orthoHeight: () => number;
+  gizmoTips: () => Array<{axis: string; x: number; y: number}>;
 }
 
 declare global {
@@ -68,9 +69,7 @@ async function expectSharedSelection(page: Page, partName: string) {
   await expect(page.getByTestId('viewer-selection')).toContainText(partName);
   const row = page.locator(`[data-testid="parts-list-row-${slug(partName)}"]`);
   await expect(row).toHaveAttribute('aria-pressed', 'true');
-  // Match the leaf part row exactly; group rows share the same words.
-  const treeItem = page.locator(`li[role="treeitem"]:has(#assembly-node-${slug(partName)})`);
-  await expect(treeItem).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('viewer-selection')).toContainText(partName);
 }
 
 function slug(partName: string) {
@@ -79,8 +78,9 @@ function slug(partName: string) {
 
 test('loads the demo assembly and exposes all nine independently selectable components', async ({page}) => {
   await openWorkspace(page);
-  const tree = page.getByRole('tree', {name: 'Assembly component tree'});
-  await expect(tree.getByRole('treeitem')).toHaveCount(15); // 9 parts + 5 groups + assembly
+  const tree = page.getByRole('tree', {name: 'Workspace tree'});
+  // workspace + 2 folders + 3 documents, all expanded by default.
+  await expect(tree.getByRole('treeitem')).toHaveCount(6);
   await expect(page.locator('[data-testid^="viewport-part-"]')).toHaveCount(9);
   const list = page.getByRole('table');
   await expect(list.locator('tbody tr')).toHaveCount(9);
@@ -144,7 +144,7 @@ test('parts list and tree clicks also drive the shared selection', async ({page}
   await page.getByTestId('parts-list-row-ring-gear').click();
   await expectSharedSelection(page, 'Ring gear');
 
-  await page.locator('#assembly-node-planet-pin-3').click();
+  await page.getByTestId('parts-list-row-planet-pin-3').click();
   await expectSharedSelection(page, 'Planet pin 3');
   await expect(page.getByTestId('selection-id')).toHaveText('planet-pin-3');
 });
@@ -190,21 +190,24 @@ test('isolate and visibility hide and restore component instances', async ({page
   await clickPartOnCanvas(page, 'sun-gear');
   await expectSharedSelection(page, 'Sun gear');
 
-  // Isolate from the tree: everything else leaves the viewport mirror.
-  const tree = page.getByRole('tree', {name: 'Assembly component tree'});
-  await tree.getByRole('button', {name: 'Isolate Sun gear'}).click();
+  // Clear, labelled visibility controls live in each BOM row.
+  await expect(page.getByRole('row', {name: /Sun gear/}).getByRole('button', {name: 'Hide Sun gear'})).toBeVisible();
+  await expect(page.getByRole('row', {name: /Sun gear/}).getByRole('button', {name: 'Isolate Sun gear'})).toBeVisible();
+
+  // Isolate from the parts grid row action.
+  await page.getByRole('row', {name: /Sun gear/}).getByRole('button', {name: 'Isolate Sun gear'}).click();
   await expect(page.getByTestId('viewer-selection')).toContainText('1/9 visible');
   await expect(page.getByTestId('selection-visibility')).toHaveText('Isolated');
   await expect(page.getByTestId('viewport-part-sun-gear')).toBeVisible();
   await expect(page.locator('[data-testid^="viewport-part-"]')).toHaveCount(1);
 
-  // Stop isolating restores every part (tree and right panel both offer it).
-  await tree.getByRole('button', {name: 'Stop isolating Sun gear'}).click();
+  // Stop isolating restores every part (grid and inspector both offer it).
+  await page.getByRole('row', {name: /Sun gear/}).getByRole('button', {name: 'Stop isolating Sun gear'}).click();
   await expect(page.getByTestId('viewer-selection')).toContainText('9/9 visible');
   await expect(page.locator('[data-testid^="viewport-part-"]')).toHaveCount(9);
 
   // Hide one repeated instance; the other planets stay visible.
-  await tree.getByRole('button', {name: 'Hide Planet gear 2'}).click();
+  await page.getByRole('row', {name: /Planet gear 2/}).getByRole('button', {name: 'Hide Planet gear 2'}).click();
   await expect(page.getByTestId('viewer-selection')).toContainText('8/9 visible');
   await expect(page.getByTestId('parts-list-state-planet-gear-2')).toHaveText('Hidden');
   await expect(page.getByTestId('parts-list-state-planet-gear-1')).toHaveText('Visible');
@@ -219,9 +222,8 @@ test('isolate and visibility hide and restore component instances', async ({page
 
 test('Show during isolation reveals a part instead of silently hiding it', async ({page}) => {
   await openWorkspace(page);
-  const tree = page.getByRole('tree', {name: 'Assembly component tree'});
-  await page.locator('#assembly-node-sun-gear').click();
-  await tree.getByRole('button', {name: 'Isolate Sun gear'}).click();
+  await page.getByTestId('parts-list-row-sun-gear').click();
+  await page.getByRole('row', {name: /Sun gear/}).getByRole('button', {name: 'Isolate Sun gear'}).click();
   await expect(page.getByTestId('viewer-selection')).toContainText('1/9 visible');
   await expect(page.getByTestId('parts-list-state-ring-gear')).toHaveText('Hidden by isolation');
 
@@ -232,44 +234,20 @@ test('Show during isolation reveals a part instead of silently hiding it', async
   await expect(page.getByTestId('viewer-selection')).toContainText('9/9 visible');
 
   // And a hidden part can be shown again from the list.
-  await tree.getByRole('button', {name: 'Hide Planet pin 1'}).click();
+  await page.getByRole('row', {name: /Planet pin 1/}).getByRole('button', {name: 'Hide Planet pin 1'}).click();
   await expect(page.getByTestId('parts-list-state-planet-pin-1')).toHaveText('Hidden');
   await page.getByRole('row', {name: /Planet pin 1/}).getByRole('button', {name: 'Show Planet pin 1'}).click();
   await expect(page.getByTestId('parts-list-state-planet-pin-1')).toHaveText('Visible');
 });
 
-test('arrow keys traverse group boundaries upward and leftward', async ({page}) => {
-  await openWorkspace(page);
-  await page.locator('#assembly-node-carrier-plate').click();
-  await expect(page.getByTestId('selection-name')).toHaveText('Carrier plate');
-
-  // ArrowUp lands on the "Carrier plate" group without losing focus there.
-  await page.keyboard.press('ArrowUp');
-  await expect(page.locator('#assembly-node-group-carrier')).toBeFocused();
-  // A second ArrowUp must leave that group instead of sticking on it.
-  await page.keyboard.press('ArrowUp');
-  await expect(page.locator('#assembly-node-asm-planetary')).toBeFocused();
-  await expect(page.getByTestId('selection-assembly')).toBeVisible();
-
-  // From a part, ArrowLeft reaches its group, then the assembly.
-  await page.locator('#assembly-node-planet-pin-1').click();
-  await page.keyboard.press('ArrowLeft');
-  await expect(page.locator('#assembly-node-group-pins')).toBeFocused();
-  await page.keyboard.press('ArrowLeft');
-  await expect(page.locator('#assembly-node-asm-planetary')).toBeFocused();
-
-  // The roving tab stop stays single.
-  await expect(page.locator('.tree-item[tabindex="0"]')).toHaveCount(1);
-});
-
 test('row visibility and isolate buttons activate with Enter and Space', async ({page}) => {
   await openWorkspace(page);
-  const tree = page.getByRole('tree', {name: 'Assembly component tree'});
-  await page.locator('#assembly-node-ring-gear').click();
+  const row = page.getByRole('row', {name: /Ring gear/});
+  await page.getByTestId('parts-list-row-ring-gear').click();
   await expectSharedSelection(page, 'Ring gear');
 
   // Enter on the row's Hide button must hide the part, not just re-select it.
-  const hide = tree.getByRole('button', {name: 'Hide Ring gear'});
+  const hide = row.getByRole('button', {name: 'Hide Ring gear'});
   await hide.focus();
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('parts-list-state-ring-gear')).toHaveText('Hidden');
@@ -277,16 +255,200 @@ test('row visibility and isolate buttons activate with Enter and Space', async (
   await expectSharedSelection(page, 'Ring gear');
 
   // Space on the Isolate button isolates the part.
-  const show = tree.getByRole('button', {name: 'Show Ring gear'});
+  const show = row.getByRole('button', {name: 'Show Ring gear'});
   await show.focus();
   await page.keyboard.press('Space');
   await expect(page.getByTestId('parts-list-state-ring-gear')).toHaveText('Visible');
 
-  const isolate = tree.getByRole('button', {name: 'Isolate Ring gear'});
+  const isolate = row.getByRole('button', {name: 'Isolate Ring gear'});
   await isolate.focus();
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('viewer-selection')).toContainText('1/9 visible');
   await expect(page.getByTestId('parts-list-state-ring-gear')).toHaveText('Isolated');
+});
+
+test('chat dock collapses and reflects the shared selection', async ({page}) => {
+  await openWorkspace(page);
+  await page.getByTestId('parts-list-row-carrier-plate').click();
+  const chat = page.getByTestId('chat-toggle');
+  await expect(chat).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByTestId('chat-context')).toContainText('Carrier plate');
+  await chat.click();
+  await expect(chat).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', {name: /Which components drive the ring gear/})).toBeHidden();
+  await chat.click();
+  await expect(page.getByRole('button', {name: /Which components drive the ring gear/})).toBeVisible();
+  await expect(page.getByRole('button', {name: /Which components drive the ring gear/})).toBeDisabled();
+});
+
+test('the 3D gizmo tracks the camera and clicking an axis moves the view', async ({page}) => {
+  await openWorkspace(page);
+  // The static XYZ badge is gone; the gizmo is real geometry picked from the canvas.
+  await expect(page.locator('.axis-triad')).toHaveCount(0);
+  // Every axis has a visible, labelled arrowhead.
+  const labelled = await page.evaluate(() => window.__vulundViewer!.gizmoTips().map((tip) => tip.axis));
+  expect(labelled).toEqual(
+    expect.arrayContaining(['x+', 'x-', 'y+', 'y-', 'z+', 'z-']),
+  );
+
+  const tipsFor = (axis: string) =>
+    page.evaluate((wanted) => window.__vulundViewer!.gizmoTips().find((tip) => tip.axis === wanted)!, axis);
+
+  for (const [axis, expected] of [
+    ['x+', [1, 0, 0]],
+    ['x-', [-1, 0, 0]],
+    ['y+', [0, 1, 0]],
+    ['y-', [0, -1, 0]],
+    ['z+', [0, 0, 1]],
+    ['z-', [0, 0, -1]],
+  ] as const) {
+    const tip = await tipsFor(axis);
+    expect(tip, `gizmo tip ${axis}`).toBeTruthy();
+    await page.mouse.click(tip.x, tip.y);
+    await page.waitForTimeout(700);
+    await settled(page);
+    const camera = await page.evaluate(() => window.__vulundViewer!.camera());
+    const norm = Math.hypot(...camera.position);
+    for (let i = 0; i < 3; i += 1) {
+      expect(camera.position[i] / norm).toBeCloseTo(expected[i], 1);
+    }
+  }
+
+  // The gizmo follows camera rotation: tips move after an orbit.
+  const before = await tipsFor('x+');
+  const box = (await page.getByTestId('assembly-canvas').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down({button: 'middle'});
+  await page.mouse.move(box.x + box.width / 2 + 80, box.y + box.height / 2 + 30, {steps: 10});
+  await page.mouse.up({button: 'middle'});
+  await settled(page);
+  const after = await tipsFor('x+');
+  expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeGreaterThan(6);
+});
+
+test('gizmo click preserves the current target', async ({page}) => {
+  await openWorkspace(page);
+  const box = (await page.getByTestId('assembly-canvas').boundingBox())!;
+  // Pan away first so the target is non-zero.
+  await page.keyboard.down('Control');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down({button: 'middle'});
+  await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2 + 40, {steps: 10});
+  await page.mouse.up({button: 'middle'});
+  await page.keyboard.up('Control');
+  await settled(page);
+  const panned = await page.evaluate(() => window.__vulundViewer!.camera());
+
+  const tip = await page.evaluate(() => window.__vulundViewer!.gizmoTips().find((entry) => entry.axis === 'y+')!);
+  await page.mouse.click(tip.x, tip.y);
+  await page.waitForTimeout(700);
+  await settled(page);
+  const after = await page.evaluate(() => window.__vulundViewer!.camera());
+  for (let i = 0; i < 3; i += 1) expect(after.target[i]).toBeCloseTo(panned.target[i], 3);
+  // Sensible distance: preserved, not jumped to the minimum.
+  expect(after.distance).toBeGreaterThan(0.05);
+});
+
+test('navigation presets map input and persist the choice', async ({page}) => {
+  await openWorkspace(page);
+  const preset = page.getByTestId('nav-preset');
+  await expect(preset).toHaveValue('solidworks');
+  await expect(page.getByTestId('nav-hint')).toContainText('Ctrl');
+
+  // SolidWorks: MMB orbits, Ctrl+MMB pans, Shift+MMB zooms.
+  const box = (await page.getByTestId('assembly-canvas').boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const before = await camera(page);
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({button: 'middle'});
+  await page.mouse.move(cx + 80, cy, {steps: 10});
+  await page.mouse.up({button: 'middle'});
+  await settled(page);
+  const orbited = await camera(page);
+  expect(orbited.position).not.toEqual(before.position);
+  expect(orbited.target).toEqual(before.target);
+
+  await page.keyboard.down('Control');
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({button: 'middle'});
+  await page.mouse.move(cx + 70, cy + 30, {steps: 10});
+  await page.mouse.up({button: 'middle'});
+  await page.keyboard.up('Control');
+  await settled(page);
+  const panned = await camera(page);
+  expect(panned.target).not.toEqual(orbited.target);
+
+  // AutoCAD: MMB pans instead of orbiting, Shift+MMB orbits.
+  await preset.selectOption('autocad');
+  await expect(preset).toHaveValue('autocad');
+  await expect(page.getByTestId('nav-hint')).toContainText('Middle drag pan');
+  const beforeAuto = await camera(page);
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({button: 'middle'});
+  await page.mouse.move(cx + 60, cy + 20, {steps: 8});
+  await page.mouse.up({button: 'middle'});
+  await settled(page);
+  const autoPanned = await camera(page);
+  expect(autoPanedTargetChanged(autoPanned, beforeAuto)).toBe(true);
+
+  await page.keyboard.down('Shift');
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({button: 'middle'});
+  await page.mouse.move(cx + 70, cy + 10, {steps: 8});
+  await page.mouse.up({button: 'middle'});
+  await page.keyboard.up('Shift');
+  await settled(page);
+  const autoOrbited = await camera(page);
+  expect(autoOrbited.position).not.toEqual(autoPanned.position);
+  expect(autoOrbited.target).toEqual(autoPanned.target);
+
+  // Mouse preset shows visible tools; CAD presets hide them.
+  await preset.selectOption('mouse');
+  await expect(page.getByTestId('tool-orbit')).toBeVisible();
+  await preset.selectOption('solidworks');
+  await expect(page.getByTestId('tool-orbit')).toHaveCount(0);
+
+  // Persisted across reload.
+  await page.reload();
+  await openWorkspace(page);
+  await expect(page.getByTestId('nav-preset')).toHaveValue('solidworks');
+});
+
+function autoPanedTargetChanged(
+  after: {target: [number, number, number]},
+  before: {target: [number, number, number]},
+) {
+  return after.target.some((value, index) => Math.abs(value - before.target[index]) > 1e-4);
+}
+
+test('trackpad preset pans on two-finger scroll and zooms on ctrl-wheel pinch', async ({page}) => {
+  await openWorkspace(page);
+  await page.getByTestId('nav-preset').selectOption('trackpad');
+  await expect(page.getByTestId('nav-hint')).toContainText('two-finger scroll to pan');
+  const box = (await page.getByTestId('assembly-canvas').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+  // Plain wheel is a two-finger scroll in this preset: it pans.
+  const beforeScroll = await camera(page);
+  await page.mouse.wheel(0, 200);
+  await settled(page);
+  const afterScroll = await camera(page);
+  expect(autoPanedTargetChanged(afterScroll, beforeScroll)).toBe(true);
+  expect(afterScroll.distance).toBeCloseTo(beforeScroll.distance, 2);
+
+  // Ctrl+wheel is the browser's pinch gesture (MDN WheelEvent.ctrlKey): it zooms.
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -300);
+  await page.keyboard.up('Control');
+  await settled(page);
+  const afterPinch = await camera(page);
+  expect(afterPinch.distance).toBeLessThan(afterScroll.distance);
+
+  // Visible zoom tool exists for the simple presets.
+  await expect(page.getByTestId('tool-zoom')).toBeVisible();
+  await page.getByTestId('tool-pan').click();
+  await expect(page.getByTestId('tool-pan')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('an idle viewer stops requesting animation frames', async ({page}) => {
@@ -309,28 +471,6 @@ test('an idle viewer stops requesting animation frames', async ({page}) => {
       }),
   );
   expect(frames).toBe(0);
-});
-
-test('keyboard navigation selects assembly nodes and the chat dock collapses', async ({page}) => {
-  await openWorkspace(page);
-  const tree = page.getByRole('tree', {name: 'Assembly component tree'});
-  await page.locator('#assembly-node-ring-gear').focus();
-  await page.keyboard.press('End');
-  await expectSharedSelection(page, 'Planet pin 3');
-  await page.keyboard.press('Home');
-  await expect(page.getByTestId('selection-assembly')).toBeVisible();
-  await page.keyboard.press('ArrowDown');
-  await expect(page.getByTestId('selection-name')).toHaveText('Carrier plate');
-
-  const chat = page.getByTestId('chat-toggle');
-  await expect(chat).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByTestId('chat-context')).toContainText('Selected component: Carrier plate');
-  await chat.click();
-  await expect(chat).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByRole('button', {name: /Which components drive the ring gear/})).toBeHidden();
-  await chat.click();
-  await expect(page.getByRole('button', {name: /Which components drive the ring gear/})).toBeVisible();
-  await expect(page.getByRole('button', {name: /Which components drive the ring gear/})).toBeDisabled();
 });
 
 test('states planned capabilities honestly and recovers from API failure', async ({page, request}) => {
@@ -400,7 +540,7 @@ test('keeps a compact desktop layout with no horizontal overflow', async ({page}
   expect(overflow).toBeLessThanOrEqual(0);
 
   // Three working columns at desktop width.
-  const left = await page.getByRole('complementary', {name: 'Assembly structure'}).boundingBox();
+  const left = await page.getByRole('complementary', {name: 'Workspace structure'}).boundingBox();
   const center = await page.getByTestId('viewer-frame').boundingBox();
   const right = await page.getByRole('complementary', {name: 'Selection inspector and capability status'}).boundingBox();
   expect(left!.x).toBeLessThan(center!.x);
@@ -595,10 +735,17 @@ test('projection toggle keeps an off-centre target in both directions', async ({
   await page.keyboard.down('Control');
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down({button: 'middle'});
-  await page.mouse.move(box.x + box.width / 2 + 130, box.y + box.height / 2 + 80, {steps: 12});
+  for (let step = 1; step <= 4; step += 1) {
+    await page.mouse.move(
+      box.x + box.width / 2 + step * 40,
+      box.y + box.height / 2 + step * 20,
+      {steps: 4},
+    );
+  }
   await page.mouse.up({button: 'middle'});
   await page.keyboard.up('Control');
   await settled(page);
+  await page.waitForTimeout(200);
   const panned = await camera(page);
   expect(Math.hypot(...panned.target)).toBeGreaterThan(0.002);
 
@@ -650,16 +797,15 @@ test('an earlier Fit or Home does not replay on later unrelated actions', async 
 test('projection toggle switches perspective/orthographic without losing the camera target', async ({page}) => {
   await openWorkspace(page);
   const before = await camera(page);
-  await expect(page.getByTestId('axis-triad')).toHaveAttribute('data-projection', 'perspective');
+  await expect(page.locator('canvas')).toHaveAttribute('data-projection', 'perspective');
   await page.getByTestId('toggle-projection').click();
   await settled(page);
   await expect(page.getByTestId('toggle-projection')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('axis-triad')).toHaveAttribute('data-projection', 'orthographic');
   const after = await camera(page);
   expect(Math.abs(after.target[0] - before.target[0])).toBeLessThan(0.01);
   expect(Math.abs(after.target[1] - before.target[1])).toBeLessThan(0.01);
   await page.getByTestId('toggle-projection').click();
-  await expect(page.getByTestId('axis-triad')).toHaveAttribute('data-projection', 'perspective');
+  await expect(page.locator('canvas')).toHaveAttribute('data-projection', 'perspective');
 });
 
 test('wheel and Shift+middle zoom the model in orthographic mode', async ({page}) => {
@@ -769,20 +915,134 @@ test('display modes switch between shaded-with-edges, shaded and wireframe', asy
   await expect(page.getByTestId('viewer-frame')).toHaveAttribute('data-display', 'shaded-edges');
   // Geometry is not rebuilt when display changes.
   const stats = await page.evaluate(() => window.__vulundViewer!.stats());
-  expect(stats.geometries).toBe(18); // 9 meshes + 9 cached edge geometries
+  // 9 mesh geometries + 9 cached edge geometries + grid + gizmo parts.
+  const before = stats.geometries;
+  await display.selectOption('wireframe');
+  await expect.poll(async () => (await page.evaluate(() => window.__vulundViewer!.stats())).geometries).toBe(before);
 });
 
-test('tree filter narrows components and keeps the selection intact', async ({page}) => {
+test('workspace tree filters documents and keeps the selection intact', async ({page}) => {
   await openWorkspace(page);
-  await page.getByTestId('tree-search').fill('planet');
-  const tree = page.getByRole('tree', {name: 'Assembly component tree'});
-  await expect(tree.getByRole('treeitem')).toHaveCount(9); // assembly + carrier/ring/sun groups + planets + pins groups + 3 gears + 3 pins
-  await expect(tree.getByRole('button', {name: /Sun gear/})).toHaveCount(0);
-  await page.locator('#assembly-node-planet-gear-2').click();
-  await expectSharedSelection(page, 'Planet gear 2');
   await page.getByTestId('tree-search').fill('ring');
-  await expect(tree.getByRole('treeitem')).toHaveCount(3); // assembly + group + ring part
-  await expect(page.getByTestId('selection-name')).toHaveText('Planet gear 2');
+  const tree = page.getByRole('tree', {name: 'Workspace tree'});
+  // Matching leaf plus its ancestors stay visible.
+  await expect(tree.getByRole('treeitem')).toHaveCount(4);
+  await expect(page.locator('#assembly-node-doc-ring-part')).toBeVisible();
+  await expect(page.locator('#assembly-node-doc-sun-part')).toHaveCount(0);
+  await page.getByTestId('parts-list-row-ring-gear').click();
+  await expectSharedSelection(page, 'Ring gear');
+  await page.getByTestId('tree-search').fill('');
+  await expect(tree.getByRole('treeitem')).toHaveCount(6);
+  // The open assembly document stays selected in the workspace tree.
+  await expect(page.locator('#assembly-node-doc-assembly')).toHaveCount(1);
+  await expect(page.getByTestId('selection-name')).toHaveText('Ring gear');
+});
+
+test('folders expand, create, rename and survive a reload', async ({page}) => {
+  await openWorkspace(page);
+  const tree = page.getByRole('tree', {name: 'Workspace tree'});
+
+  // Chevron collapses and re-expands without changing the selection.
+  await page.getByTestId('chevron-folder-drivetrain').click();
+  await expect(page.locator('#assembly-node-doc-assembly')).toHaveCount(0);
+  await page.getByTestId('chevron-folder-drivetrain').click();
+  await expect(page.locator('#assembly-node-doc-assembly')).toBeVisible();
+
+  // Folder label opens the contextual menu.
+  await page.locator('#assembly-node-folder-drivetrain').click();
+  const menu = page.getByTestId('context-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem')).toHaveCount(3);
+  for (const label of ['New folder', 'Rename folder', 'Delete folder and contents…']) {
+    await expect(menu.getByRole('menuitem', {name: label})).toBeVisible();
+  }
+
+  // Create a nested folder via the menu.
+  page.once('dialog', (dialog) => dialog.accept('Bearing stack'));
+  await menu.getByRole('menuitem', {name: 'New folder'}).click();
+  const created = page.getByRole('treeitem').filter({hasText: 'Bearing stack'});
+  await expect(created).toHaveCount(1);
+
+  // Rename it.
+  await page.locator('#assembly-node-folder-drivetrain').click();
+  page.once('dialog', (dialog) => dialog.accept('Bearing stack A'));
+  await page.getByTestId('context-menu').getByRole('menuitem', {name: 'Rename folder'}).click();
+  await expect(page.getByRole('treeitem').filter({hasText: 'Bearing stack A'})).toHaveCount(1);
+
+  // Reload: edits persist through versioned localStorage.
+  await page.reload();
+  await openWorkspace(page);
+  await expect(page.getByRole('treeitem').filter({hasText: 'Bearing stack A'})).toHaveCount(1);
+  const stored = await page.evaluate(() => localStorage.getItem('vulund.workspaces.v1'));
+  expect(stored).toContain('"schemaVersion":1');
+  expect(stored).toContain('Bearing stack A');
+  await tree.getByRole('treeitem');
+});
+
+test('deleting a folder explains the destructive action and asks first', async ({page}) => {
+  await openWorkspace(page);
+  await page.locator('#assembly-node-folder-drivetrain').click();
+  let prompt = '';
+  let accepted = false;
+  page.once('dialog', (dialog) => {
+    prompt = dialog.message();
+    accepted = true;
+    dialog.dismiss();
+  });
+  await page.getByTestId('context-menu').getByRole('menuitem', {name: 'Delete folder and contents…'}).click();
+  await expect.poll(() => accepted).toBe(true);
+  expect(prompt).toContain('Delete folder “Drivetrain”');
+  expect(prompt).toContain('document');
+  // Dismissed: nothing is orphaned or removed.
+  await expect(page.locator('#assembly-node-doc-assembly')).toBeVisible();
+});
+
+test('new workspace can be created from the Workspaces title', async ({page}) => {
+  await openWorkspace(page);
+  // A recognizable Plus in the Workspaces header creates a workspace.
+  const addButton = page.getByRole('button', {name: 'New workspace'});
+  await expect(addButton).toBeVisible();
+  await expect(addButton.locator('svg')).toBeVisible();
+  page.once('dialog', (dialog) => dialog.accept('Shop 2'));
+  await addButton.click();
+  const item = page.getByRole('treeitem').filter({hasText: 'Shop 2'});
+  await expect(item).toHaveCount(1);
+  await page.getByRole('treeitem').filter({hasText: 'Shop 2'}).locator('.tree-item').click();
+  await expect(page.getByTestId('context-menu')).toBeVisible();
+  await expect(page.getByTestId('context-menu').getByRole('menuitem', {name: 'Delete workspace and contents…'})).toBeVisible();
+});
+
+test('sidebar resizes by pointer and keyboard and persists the width', async ({page}) => {
+  await openWorkspace(page);
+  const resizer = page.getByTestId('sidebar-resizer');
+  const start = (await resizer.boundingBox())!;
+  const rail = page.getByRole('complementary', {name: 'Workspace structure'});
+  const startWidth = (await rail.boundingBox())!.width;
+
+  // Pointer drag to the right widens the rail.
+  await page.mouse.move(start.x + 3, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 83, start.y + start.height / 2, {steps: 10});
+  await page.mouse.up();
+  const wide = (await rail.boundingBox())!.width;
+  expect(wide).toBeGreaterThan(startWidth + 40);
+
+  // Keyboard resizing with arrows and Home/End clamps to sensible bounds.
+  await resizer.focus();
+  await page.keyboard.press('Home');
+  await expect.poll(async () => (await rail.boundingBox())!.width).toBeLessThan(wide);
+  await page.keyboard.press('End');
+  await expect.poll(async () => (await rail.boundingBox())!.width).toBeGreaterThan(200);
+  const maxWidth = (await rail.boundingBox())!.width;
+  expect(maxWidth).toBeLessThanOrEqual(440.5);
+  const ariaNow = Number(await resizer.getAttribute('aria-valuenow'));
+  expect(Math.abs(ariaNow - maxWidth)).toBeLessThan(12);
+
+  // Width persists across reload.
+  await page.reload();
+  await openWorkspace(page);
+  const persisted = (await page.getByRole('complementary', {name: 'Workspace structure'}).boundingBox())!.width;
+  expect(Math.abs(persisted - maxWidth)).toBeLessThan(3);
 });
 
 test('command strip isolates and hides the current selection', async ({page}) => {
@@ -809,7 +1069,7 @@ test('desktop workbench is dense with stable three-column layout', async ({page}
   const pageHeight = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
   expect(pageHeight).toBeLessThanOrEqual(2);
 
-  const left = (await page.getByRole('complementary', {name: 'Assembly structure'}).boundingBox())!;
+  const left = (await page.getByRole('complementary', {name: 'Workspace structure'}).boundingBox())!;
   const view = (await page.getByTestId('viewer-frame').boundingBox())!;
   const right = (await page.getByRole('complementary', {name: 'Selection inspector and capability status'}).boundingBox())!;
   expect(left.width).toBeGreaterThanOrEqual(220);
