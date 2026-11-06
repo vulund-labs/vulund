@@ -62,6 +62,7 @@ interface ViewerHook {
   settled: () => Promise<void>;
   orthoHeight: () => number;
   gizmoTips: () => Array<{axis: string; x: number; y: number}>;
+  visibleWorldHeight: () => number;
 }
 
 /**
@@ -94,21 +95,11 @@ export function AssemblyViewer({state, onPick, onViewerReady, preset, tool, onTo
     sceneRef.current = scene;
     scene.resize();
 
-    // Refit once after the workbench settles its final viewport size, so the
-    // opening framing is not computed against the pre-layout canvas.
-    let pendingRefit: number | null = null;
-    const scheduleRefit = () => {
-      if (pendingRefit !== null) window.clearTimeout(pendingRefit);
-      pendingRefit = window.setTimeout(() => {
-        pendingRefit = null;
-        void (async () => {
-          await scene.fit({visibleIds: assemblyParts.map((part) => part.id), animate: false});
-          await scene.setStandardView('iso', false);
-        })();
-      }, 120);
-    };
+    // Framing happens once, eagerly, in the load handler below. Resizes only
+    // update the drawing buffer: they must never discard a camera the user has
+    // orbited, panned or zoomed (List mode, sidebar drag, chat, window).
     const resize = () => {
-      if (scene.resize()) scheduleRefit();
+      scene.resize();
     };
     window.addEventListener('resize', resize);
     const observer = new ResizeObserver(resize);
@@ -153,13 +144,17 @@ export function AssemblyViewer({state, onPick, onViewerReady, preset, tool, onTo
 
     // Trackpad scroll is a pan in that preset; ctrl+wheel is the browser's
     // pinch gesture and must always zoom (MDN WheelEvent.ctrlKey).
+    // Capture phase runs before camera-controls' native wheel listener, so a
+    // manually handled event can be stopped there and each delta is applied
+    // exactly once. When handleWheel() declines, camera-controls handles it.
     const onWheel = (nativeEvent: Event) => {
       const event = nativeEvent as globalThis.WheelEvent;
       if (scene.handleWheel(event.deltaY, event.clientX, event.clientY, event.ctrlKey)) {
         event.preventDefault();
+        event.stopImmediatePropagation();
       }
     };
-    canvas.addEventListener('wheel', onWheel, {passive: false});
+    canvas.addEventListener('wheel', onWheel, {capture: true, passive: false});
 
     let cancelled = false;
     scene
@@ -185,7 +180,6 @@ export function AssemblyViewer({state, onPick, onViewerReady, preset, tool, onTo
 
     return () => {
       cancelled = true;
-      if (pendingRefit !== null) window.clearTimeout(pendingRefit);
       observer.disconnect();
       window.removeEventListener('resize', resize);
       canvas.removeEventListener('pointerdown', onCapturePointerDown, {capture: true});
@@ -193,7 +187,7 @@ export function AssemblyViewer({state, onPick, onViewerReady, preset, tool, onTo
       canvas.removeEventListener('pointerup', onCapturePointerUp, {capture: true});
       canvas.removeEventListener('pointercancel', onCapturePointerUp, {capture: true});
       canvas.removeEventListener('contextmenu', onContextMenu);
-      canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('wheel', onWheel, {capture: true});
       scene.dispose();
       if (sceneRef.current === scene) sceneRef.current = null;
     };
@@ -288,6 +282,7 @@ export function AssemblyViewer({state, onPick, onViewerReady, preset, tool, onTo
       triangles: () => scene.getTriangleCount(),
       orthoHeight: () => scene.getOrthoHeight(),
       gizmoTips: () => scene.gizmoTipPoints(),
+      visibleWorldHeight: () => scene.visibleWorldHeight(),
       /**
        * Resolves once the camera state stops changing. Polling the snapshot is
        * deterministic under load, unlike counting rendered frames (an idle

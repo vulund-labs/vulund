@@ -21,6 +21,7 @@ interface ViewerHook {
   settled: () => Promise<void>;
   orthoHeight: () => number;
   gizmoTips: () => Array<{axis: string; x: number; y: number}>;
+  visibleWorldHeight: () => number;
 }
 
 declare global {
@@ -658,6 +659,153 @@ test('CAD camera mapping: middle-drag orbits, Ctrl+middle pans, Shift+middle dol
   expect(zoomed.distance).toBeLessThan(dollied.distance);
 });
 
+test('a short Ctrl+middle pan keeps the model framed instead of flinging it away', async ({page}) => {
+  await openWorkspace(page);
+  const canvas = page.getByTestId('assembly-canvas');
+  const box = (await canvas.boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const before = await camera(page);
+  const worldHeight = await page.evaluate(() => window.__vulundViewer!.visibleWorldHeight());
+
+  // A 120 px drag on a ~0.14 m model must move the target by a fraction of the
+  // visible world height, not by one metre per pixel.
+  await page.keyboard.down('Control');
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({button: 'middle'});
+  await page.mouse.move(cx + 120, cy + 40, {steps: 12});
+  await page.mouse.up({button: 'middle'});
+  await page.keyboard.up('Control');
+  await settled(page);
+  const after = await camera(page);
+
+  const moved = Math.hypot(
+    after.target[0] - before.target[0],
+    after.target[1] - before.target[1],
+    after.target[2] - before.target[2],
+  );
+  expect(moved).toBeGreaterThan(0); // it did pan
+  // Bounded by the visible extent: a 120 px drag is well under one full screen.
+  expect(moved).toBeLessThan(worldHeight * 0.6);
+  // The model is still on screen: every part remains projectable.
+  for (const id of ['sun-gear', 'ring-gear', 'planet-gear-1']) {
+    expect(await page.evaluate((part) => window.__vulundViewer!.screenPointFor(part), id)).not.toBeNull();
+  }
+});
+
+test('one wheel event applies exactly one camera operation per preset', async ({page}) => {
+  await openWorkspace(page);
+  const canvas = page.getByTestId('assembly-canvas');
+  const box = (await canvas.boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+
+  // SolidWorks (default): a single notch dollies once, not twice.
+  const before = await camera(page);
+  const worldHeight = await page.evaluate(() => window.__vulundViewer!.visibleWorldHeight());
+  await page.mouse.move(cx, cy);
+  await page.mouse.wheel(0, -100);
+  await settled(page);
+  const after = await camera(page);
+  const ratio = after.distance / before.distance;
+  // One notch is a single modest dolly; a double application would be ~0.72.
+  expect(ratio).toBeLessThan(0.95);
+  expect(ratio).toBeGreaterThan(0.8);
+
+  // Trackpad: plain wheel pans once (bounded), never both pan and truck natively.
+  await page.getByTestId('nav-preset').selectOption('trackpad');
+  const beforePan = await camera(page);
+  await page.mouse.wheel(0, 100);
+  await settled(page);
+  const afterPan = await camera(page);
+  const panned = Math.hypot(
+    afterPan.target[0] - beforePan.target[0],
+    afterPan.target[1] - beforePan.target[1],
+    afterPan.target[2] - beforePan.target[2],
+  );
+  expect(panned).toBeGreaterThan(0);
+  expect(panned).toBeLessThan(worldHeight * 0.5);
+  expect(afterPan.distance).toBeCloseTo(beforePan.distance, 3);
+});
+
+test('a component-only filter keeps the assembly and selects the instance', async ({page}) => {
+  await openWorkspace(page);
+  const tree = page.getByRole('tree', {name: 'Workspace tree'});
+
+  // Filter by a name that exists only as a component instance.
+  await page.getByTestId('tree-search').fill('Carrier plate');
+  await expect(tree.getByRole('treeitem')).toHaveCount(5); // workspace + 2 folders + assembly + component
+  await expect(page.locator('#assembly-node-doc-assembly')).toBeVisible();
+  const componentRow = page.locator('li[role="treeitem"]:has(#assembly-node-carrier-plate)');
+  await expect(componentRow).toHaveCount(1);
+  await page.locator('#assembly-node-carrier-plate').click();
+  await expect(page.getByTestId('selection-id')).toHaveText('carrier-plate');
+  await expect(page.getByTestId('parts-list-row-carrier-plate')).toHaveAttribute('aria-pressed', 'true');
+
+  // "Planet gear 2" likewise matches through the component list.
+  await page.getByTestId('tree-search').fill('Planet gear 2');
+  await expect(page.locator('#assembly-node-planet-gear-2')).toBeVisible();
+  await page.locator('#assembly-node-planet-gear-2').click();
+  await expect(page.getByTestId('selection-id')).toHaveText('planet-gear-2');
+});
+
+test('tree keyboard navigation moves DOM focus and Enter selects a component', async ({page}) => {
+  await openWorkspace(page);
+  await page.getByTestId('chevron-doc-assembly').click();
+  await page.locator('#assembly-node-doc-assembly').focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('#assembly-node-carrier-plate')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('#assembly-node-ring-gear')).toBeFocused();
+
+  // Enter on a focused component selects that mesh everywhere.
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('selection-id')).toHaveText('ring-gear');
+  await expect(page.getByTestId('parts-list-row-ring-gear')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('viewer-selection')).toContainText('Ring gear');
+  await expect(page.locator('li[role="treeitem"]:has(#assembly-node-ring-gear)')).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+
+  // Home/End move real focus too, not just internal state.
+  const lastRowId = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll<HTMLElement>('.tree-item')];
+    return rows[rows.length - 1]?.id ?? '';
+  });
+  expect(lastRowId).not.toBe('');
+  await page.keyboard.press('End');
+  await expect(page.locator(`#${lastRowId}`)).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(page.locator('#assembly-node-ws-demo')).toBeFocused();
+});
+
+test('resizing after navigation preserves the camera; only load auto-fits', async ({page}) => {
+  await openWorkspace(page);
+  await page.getByTestId('view-top').click();
+  await settled(page);
+  const beforeList = await camera(page);
+  await expect(page.locator('li[role="treeitem"]:has(#assembly-node-doc-assembly)')).toHaveCount(1);
+
+  // Switch to List and back, waiting beyond the auto-refit timer.
+  await page.getByTestId('mode-list').click();
+  await page.waitForTimeout(900);
+  await page.getByTestId('mode-assembled').click();
+  await page.waitForTimeout(900);
+  await settled(page);
+  const afterList = await camera(page);
+  expect(afterList.target).toEqual(beforeList.target);
+  expect(afterList.position[1]).toBeCloseTo(beforeList.position[1], 3);
+
+  // A window resize must also keep the camera.
+  await page.setViewportSize({width: 1180, height: 820});
+  await page.waitForTimeout(900);
+  await settled(page);
+  const afterResize = await camera(page);
+  expect(afterResize.target).toEqual(afterList.target);
+  await expect(page.getByTestId('assembly-canvas')).toBeVisible();
+});
+
 test('standard views and fit move the camera predictably', async ({page}) => {
   await openWorkspace(page);
   const fitted = await camera(page);
@@ -971,8 +1119,9 @@ test('workspace tree filters documents and keeps the selection intact', async ({
   await openWorkspace(page);
   await page.getByTestId('tree-search').fill('ring');
   const tree = page.getByRole('tree', {name: 'Workspace tree'});
-  // Matching leaf plus its ancestors stay visible.
-  await expect(tree.getByRole('treeitem')).toHaveCount(4);
+  // "ring" now matches both the Ring gear component and its assembly document's
+  // component list, plus ancestors — so the selectable instance stays reachable.
+  await expect(tree.getByRole('treeitem')).toHaveCount(6);
   await expect(page.locator('#assembly-node-doc-ring-part')).toBeVisible();
   await expect(page.locator('#assembly-node-doc-sun-part')).toHaveCount(0);
   await page.getByTestId('parts-list-row-ring-gear').click();

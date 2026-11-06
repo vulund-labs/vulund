@@ -237,7 +237,14 @@ export function buildRows(
         parentId,
         partIds: entry.kind === 'folder' ? [] : entry.partIds,
       };
-      const subtreeMatches = entry.kind === 'folder' ? subtreeHasMatch(entry, matchesFilter) : matchesFilter(entry.name);
+      // A document matches on its own name OR on any of its component names,
+      // so filtering by "Carrier plate" still keeps the owning assembly (and
+      // its ancestors) reachable.
+      const subtreeMatches =
+        entry.kind === 'folder'
+          ? subtreeHasMatch(entry, matchesFilter, components)
+          : matchesFilter(entry.name) ||
+            (entry.kind === 'assembly' && (components[entry.id] ?? []).some((part) => matchesFilter(part.name)));
       if (!subtreeMatches) continue;
       rows.push(row);
       if (entry.kind === 'folder' && isExpanded) walk(entry.children, depth + 1, entry.id);
@@ -263,7 +270,7 @@ export function buildRows(
 
   for (const workspace of workspaces) {
     const expandedState = expanded.has(workspace.id) || Boolean(needle);
-    if (!subtreeHasMatch(workspace, matchesFilter)) continue;
+    if (!subtreeHasMatch(workspace, matchesFilter, components)) continue;
     rows.push({
       id: workspace.id,
       kind: 'workspace',
@@ -279,9 +286,16 @@ export function buildRows(
   return rows;
 }
 
-function subtreeHasMatch(node: WorkspaceNode | FolderNode, matchesName: (name: string) => boolean): boolean {
+function subtreeHasMatch(
+  node: WorkspaceNode | FolderNode,
+  matchesName: (name: string) => boolean,
+  components: Record<string, ComponentNode[]>,
+): boolean {
   if (matchesName(node.name)) return true;
-  return node.children.some((child) =>
-    child.kind === 'folder' ? subtreeHasMatch(child, matchesName) : matchesName(child.name),
-  );
+  return node.children.some((child) => {
+    if (child.kind === 'folder') return subtreeHasMatch(child, matchesName, components);
+    if (matchesName(child.name)) return true;
+    // Assembly documents also match through their component names.
+    return child.kind === 'assembly' && (components[child.id] ?? []).some((part) => matchesName(part.name));
+  });
 }

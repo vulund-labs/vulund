@@ -108,26 +108,47 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
     }
   }
 
+  /**
+   * Moves the roving tab stop and real DOM focus to a row. If the move expands
+   * ancestors (revealing component rows), focus is re-applied after the render
+   * so the element that receives focus is the row the user actually landed on.
+   */
+  function focusRow(index: number) {
+    const next = rows[Math.max(0, Math.min(rows.length - 1, index))];
+    if (!next) return;
+    setFocusedId(next.id);
+    const apply = () => document.getElementById(`assembly-node-${next.id}`)?.focus();
+    apply();
+    requestAnimationFrame(apply);
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLUListElement>) {
     const current = rows[focusedIndex];
     if (!current) return;
     const select = () => {
       if (current.kind === 'folder' || current.kind === 'workspace') onToggleExpanded(current.id);
       else if (current.kind === 'assembly') onOpenDocument(current);
+      // Components are the selectable leaf nodes: Enter/Space must drive the
+      // same shared selection as a viewport or BOM click.
+      else if (current.kind === 'component' && current.partId) onSelectPart(current.partId);
     };
+    // Action buttons inside a row keep their own native activation.
+    const fromActionButton = Boolean(
+      (event.target as HTMLElement).closest('button.chevron-button, button.icon-button'),
+    );
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault();
-        setFocusedId(rows[Math.min(rows.length - 1, focusedIndex + 1)].id);
+        focusRow(focusedIndex + 1);
         break;
       case 'ArrowUp':
         event.preventDefault();
-        setFocusedId(rows[Math.max(0, focusedIndex - 1)].id);
+        focusRow(focusedIndex - 1);
         break;
       case 'ArrowRight':
         event.preventDefault();
         if (current.hasChildren && !expanded.has(current.id)) onToggleExpanded(current.id);
-        else if (focusedIndex + 1 < rows.length) setFocusedId(rows[focusedIndex + 1].id);
+        else focusRow(focusedIndex + 1);
         break;
       case 'ArrowLeft':
         event.preventDefault();
@@ -135,22 +156,20 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
         else if (current.depth > 0) {
           let index = focusedIndex - 1;
           while (index > 0 && rows[index].depth >= current.depth) index -= 1;
-          setFocusedId(rows[index].id);
+          focusRow(index);
         }
         break;
       case 'Home':
         event.preventDefault();
-        setFocusedId(rows[0].id);
+        focusRow(0);
         break;
       case 'End':
         event.preventDefault();
-        setFocusedId(rows[rows.length - 1].id);
+        focusRow(rows.length - 1);
         break;
       case 'Enter':
       case ' ':
-        // Row buttons keep their own native activation; only the tree itself
-        // uses these keys for expand/open.
-        if ((event.target as HTMLElement).closest('button.chevron-button, button.icon-button')) break;
+        if (fromActionButton) break;
         event.preventDefault();
         select();
         break;

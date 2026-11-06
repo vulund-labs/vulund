@@ -223,48 +223,40 @@ export class AssemblyScene {
    */
   handleWheel(deltaY: number, clientX: number, clientY: number, ctrlKey: boolean): boolean {
     const intent = resolveWheelIntent(this.preset, ctrlKey);
-    if (intent === 'zoom') {
-      // Ctrl+wheel (pinch) must zoom even in trackpad mode, where plain wheel pans.
-      if (ctrlKey) {
-        this.zoomTowards(clientX, clientY, deltaY);
-        return true;
-      }
-      return false; // let camera-controls apply mouseButtons.wheel
+    // ctrl+wheel is the browser's pinch gesture and always zooms.
+    if (intent === 'zoom' || ctrlKey) {
+      if (intent !== 'zoom' && !ctrlKey) return false;
+      this.zoomTowards(clientX, clientY, deltaY);
+      return true;
     }
-    // Pan: convert vertical scroll into a screen-space truck.
-    const speed = Math.max(0.0006, this.cameraControls.distance * 0.0018);
-    void this.cameraControls.truck(0, deltaY * speed, false);
+    // Pan: a wheel notch scrolls a bounded number of pixels vertically, then
+    // goes through the same pixel→world conversion as pointer panning.
+    const pixels = Math.max(-120, Math.min(120, deltaY));
+    const {y} = this.pixelDeltaToWorld(0, pixels);
+    void this.cameraControls.truck(0, y, false);
     this.invalidate();
     return true;
   }
 
-  /** Wheel zoom toward the cursor, matching the pointer zoom direction. */
+  /** Wheel zoom toward the cursor, matching the native dolly-to-cursor path. */
   private zoomTowards(clientX: number, clientY: number, deltaY: number) {
-    const rect = this.canvas.getBoundingClientRect();
-    const distance = Math.max(0.01, this.cameraControls.distance);
-    const delta = -deltaY * distance * 0.0015;
+    void clientX;
+    void clientY;
     if (this.projection === 'orthographic') {
       const factor = Math.exp(-deltaY * 0.0015);
       const next = Math.max(0.05, Math.min(40, this.orthographic.zoom * factor));
       void this.cameraControls.zoomTo(next, false);
     } else {
-      // dollyToCursor keeps the point under the pointer stable.
-      this.cameraControls.dollyToCursor = true;
+      const distance = Math.max(0.01, this.cameraControls.distance);
+      // dolly() subtracts its argument: positive moves inward.
+      // Wheel up (negative deltaY) zooms in: dolly() subtracts its argument.
+      const delta = distance * (1 - Math.exp(deltaY * 0.0015));
       void this.cameraControls.dolly(delta, false);
     }
     this.invalidate();
-    void clientX;
-    void clientY;
-    void rect;
   }
 
-  /**
-   * Explicit drag adapter for presets that need a *per-press* override (Ctrl or
-   * Shift + middle). camera-controls reads `mouseButtons` on every move, but
-   * relying on that latching is hard to reason about and has no cancel path, so
-   * the viewer stops the native drag and drives public rotate/truck/dolly calls
-   * directly while the button is held.
-   */
+  /** Smoothly moves to one of the standard views around the current target. */
   beginManualDrag(intent: ViewerTool): void {
     this.manualDrag = intent;
     this.cameraControls.enabled = false;
@@ -276,7 +268,10 @@ export class AssemblyScene {
     if (intent === 'orbit') {
       void controls.rotate(-dx * 0.0055, -dy * 0.0055, false);
     } else if (intent === 'pan') {
-      void controls.truck(dx, dy, false);
+      // truck() takes world units, so convert the pixel delta through the view
+      // height at the target distance (or the orthographic extent).
+      const world = this.pixelDeltaToWorld(dx, dy);
+      void controls.truck(world.x, world.y, false);
     } else if (this.projection === 'orthographic') {
       // Orthographic zoom is camera.zoom, not eye distance.
       const next = Math.max(0.05, Math.min(40, this.orthographic.zoom * Math.exp(-dy * 0.004)));
@@ -286,6 +281,23 @@ export class AssemblyScene {
       void controls.dolly(dy * distance * 0.004, false);
     }
     this.invalidate();
+  }
+
+  /**
+   * Converts a client-pixel drag delta into world-space translation using the
+   * visible world height at the target, mirroring camera-controls' pan adapter.
+   * Deliberately bounded so a runaway delta can never fling the model away.
+   */
+  pixelDeltaToWorld(dx: number, dy: number): {x: number; y: number} {
+    const height = Math.max(1, this.canvas.clientHeight);
+    const worldHeight =
+      this.projection === 'orthographic'
+        ? this.getOrthoHeight()
+        : 2 * Math.max(0.01, this.cameraControls.distance) * Math.tan((38 * Math.PI) / 180 / 2);
+    const perPixel = worldHeight / height;
+    const max = worldHeight * 2;
+    const clamp = (value: number) => Math.max(-max, Math.min(max, value));
+    return {x: clamp(-dx * perPixel), y: clamp(dy * perPixel)};
   }
 
   endManualDrag(): void {
@@ -790,6 +802,12 @@ export class AssemblyScene {
     this.updateOrthoFrustum();
     this.invalidate();
     return true;
+  }
+
+  /** World-space height currently visible, for bounded-pan assertions. */
+  visibleWorldHeight(): number {
+    if (this.projection === 'orthographic') return this.getOrthoHeight();
+    return 2 * Math.max(0.01, this.cameraControls.distance) * Math.tan((38 * Math.PI) / 180 / 2);
   }
 
   getStats(): RendererStats {
