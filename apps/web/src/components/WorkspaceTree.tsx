@@ -305,7 +305,7 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
                     className="icon-button"
                     data-testid={`folder-actions-${row.id}`}
                     aria-label={`Actions for ${row.name}`}
-                    title="Folder actions"
+                    title="Folder actions (or right-click the folder)"
                     aria-haspopup="menu"
                     onClick={(event) => openMenu(row, event.currentTarget)}
                   >
@@ -365,7 +365,8 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
         </div>
       ) : null}
       <p className="panel-footnote">
-        Click a folder name for its menu; the chevron expands. Demo data only — edits are stored in this browser.
+        Left click selects or expands. Right click a workspace or folder for its menu, or use the actions button
+        (keyboard: Shift+F10). Demo data only — edits are stored in this browser.
       </p>
     </section>
   );

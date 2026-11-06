@@ -1310,6 +1310,30 @@ test('right click opens the row menu while left click selects or expands', async
   await page.keyboard.press('Escape');
 });
 
+test('the sidebar help text describes the right-click interaction it actually has', async ({page}) => {
+  await openWorkspace(page);
+  const footnote = page.locator('.workspace-panel .panel-footnote');
+  await expect(footnote).toBeVisible();
+  const copy = (await footnote.innerText()).toLowerCase();
+  expect(copy).toContain('right click');
+  expect(copy).toContain('shift+f10');
+  expect(copy).not.toContain('click a folder name');
+
+  // The copy matches behaviour: right click opens, left click does not.
+  const folder = page.locator('#assembly-node-folder-drivetrain');
+  await folder.click({button: 'right'});
+  await expect(page.getByTestId('context-menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await folder.click();
+  await expect(page.getByTestId('context-menu')).toHaveCount(0);
+
+  // The actions button's tooltip points at the right-click alternative.
+  await expect(page.getByTestId('folder-actions-folder-drivetrain')).toHaveAttribute(
+    'title',
+    /right-click/i,
+  );
+});
+
 test('the folder menu is reachable from the keyboard', async ({page}) => {
   await openWorkspace(page);
   const folder = page.locator('#assembly-node-folder-drivetrain');
