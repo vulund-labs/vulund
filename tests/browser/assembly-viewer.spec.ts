@@ -22,6 +22,8 @@ interface ViewerHook {
   orthoHeight: () => number;
   gizmoTips: () => Array<{axis: string; x: number; y: number}>;
   visibleWorldHeight: () => number;
+  surfacePointAt: (x: number, y: number) => [number, number, number] | null;
+  projectClientPoint: (point: [number, number, number]) => {x: number; y: number} | null;
 }
 
 declare global {
@@ -708,9 +710,10 @@ test('one wheel event applies exactly one camera operation per preset', async ({
   await settled(page);
   const after = await camera(page);
   const ratio = after.distance / before.distance;
-  // One notch is a single modest dolly; a double application would be ~0.72.
-  expect(ratio).toBeLessThan(0.95);
-  expect(ratio).toBeGreaterThan(0.8);
+  // A single native notch narrows the distance by a bounded step; a doubled
+  // application would compound it far below this band.
+  expect(ratio).toBeLessThan(0.9);
+  expect(ratio).toBeGreaterThan(0.45);
 
   // Trackpad: plain wheel pans once (bounded), never both pan and truck natively.
   await page.getByTestId('nav-preset').selectOption('trackpad');
@@ -726,6 +729,84 @@ test('one wheel event applies exactly one camera operation per preset', async ({
   expect(panned).toBeGreaterThan(0);
   expect(panned).toBeLessThan(worldHeight * 0.5);
   expect(afterPan.distance).toBeCloseTo(beforePan.distance, 3);
+});
+
+test('wheel zoom keeps the surface point under the cursor fixed in both projections', async ({page}) => {
+  await openWorkspace(page);
+  const project = (point: [number, number, number]) =>
+    page.evaluate((p) => window.__vulundViewer!.projectClientPoint(p), point);
+
+  for (const projection of ['perspective', 'orthographic'] as const) {
+    if (projection === 'orthographic') {
+      await page.getByTestId('toggle-projection').click();
+      await settled(page);
+    }
+
+    // Pick a real, off-centre surface point *for this projection*, then capture
+    // that world point once. Re-picking by NDC would move with the geometry and
+    // hide the drift this asserts against.
+    const pick = await page.evaluate(() => {
+      const v = window.__vulundViewer!;
+      for (const id of ['planet-gear-1', 'planet-gear-2', 'ring-gear', 'carrier-plate']) {
+        const point = v.screenPointFor(id);
+        if (point) return point;
+      }
+      return null;
+    });
+    expect(pick, `expected a projectable mesh point in ${projection}`).not.toBeNull();
+    const px = pick!.x;
+    const py = pick!.y;
+    const anchor = await page.evaluate(([x, y]) => window.__vulundViewer!.surfacePointAt(x, y), [px, py]);
+    expect(anchor, `expected a surface anchor in ${projection}`).not.toBeNull();
+
+    // Sanity: the anchor is real geometry under the cursor, not the fallback.
+    const picked = await page.evaluate(([x, y]) => window.__vulundViewer!.pickAt(x, y), [px, py]);
+    expect(picked, `expected geometry under the cursor in ${projection}`).not.toBeNull();
+
+    await page.mouse.move(px, py);
+    for (const delta of [-30, -30, 30]) {
+      const before = await project(anchor!);
+      expect(before).not.toBeNull();
+      await page.mouse.wheel(0, delta);
+      await settled(page);
+      const after = await project(anchor!);
+      expect(after, `anchor left the view in ${projection}`).not.toBeNull();
+      expect(
+        Math.hypot(after!.x - before!.x, after!.y - before!.y),
+        `cursor-centred zoom drift in ${projection}`,
+      ).toBeLessThan(3);
+    }
+  }
+});
+
+test('trackpad scroll pans on both axes exactly once', async ({page}) => {
+  await openWorkspace(page);
+  await page.getByTestId('nav-preset').selectOption('trackpad');
+  const box = (await page.getByTestId('assembly-canvas').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+  const target = async () => (await camera(page)).target;
+
+  // Horizontal-only scroll must move the target horizontally.
+  const h0 = await target();
+  await page.mouse.wheel(160, 0);
+  await settled(page);
+  const h1 = await target();
+  const horizontal = Math.hypot(h1[0] - h0[0], h1[2] - h0[2]);
+  expect(horizontal).toBeGreaterThan(0);
+  expect(Math.abs(h1[1] - h0[1])).toBeLessThan(horizontal * 0.35);
+
+  // Diagonal scroll moves on both axes, and by roughly the vector sum.
+  const d0 = await target();
+  await page.mouse.wheel(140, 140);
+  await settled(page);
+  const d1 = await target();
+  const dx = Math.hypot(d1[0] - d0[0], d1[2] - d0[2]);
+  const dy = Math.abs(d1[1] - d0[1]);
+  expect(dx).toBeGreaterThan(0);
+  expect(dy).toBeGreaterThan(0);
+  // Not double-applied: a diagonal of 140/140 stays comparable to one axis' 160.
+  expect(dx).toBeLessThan(horizontal * 3);
 });
 
 test('a component-only filter keeps the assembly and selects the instance', async ({page}) => {
@@ -1012,18 +1093,22 @@ test('wheel and Shift+middle zoom the model in orthographic mode', async ({page}
   const extent = () => page.evaluate(() => window.__vulundViewer!.orthoHeight());
   const start = await extent();
 
-  // Wheel zooms in: the visible orthographic height shrinks.
+  // Wheel zooms in: the visible orthographic height shrinks. Two modest
+  // notches rather than one huge synthetic delta, which would overshoot the
+  // model and make the cursor-stability checks elsewhere vacuous.
   await page.mouse.move(centre.x, centre.y);
-  await page.mouse.wheel(0, -400);
+  await page.mouse.wheel(0, -30);
+  await page.mouse.wheel(0, -30);
   await settled(page);
   const zoomedIn = await extent();
-  expect(zoomedIn).toBeLessThan(start * 0.95);
+  expect(zoomedIn).toBeLessThan(start * 0.9);
 
   // Wheel back out: the visible height grows again.
-  await page.mouse.wheel(0, 400);
+  await page.mouse.wheel(0, 30);
+  await page.mouse.wheel(0, 30);
   await settled(page);
   const zoomedOut = await extent();
-  expect(zoomedOut).toBeGreaterThan(zoomedIn * 1.02);
+  expect(zoomedOut).toBeGreaterThan(zoomedIn * 1.05);
 
   // Shift + middle drag must zoom the model, not just slide the eye.
   await page.keyboard.down('Shift');

@@ -63,6 +63,8 @@ interface ViewerHook {
   orthoHeight: () => number;
   gizmoTips: () => Array<{axis: string; x: number; y: number}>;
   visibleWorldHeight: () => number;
+  surfacePointAt: (x: number, y: number) => [number, number, number] | null;
+  projectClientPoint: (point: [number, number, number]) => {x: number; y: number} | null;
 }
 
 /**
@@ -149,7 +151,7 @@ export function AssemblyViewer({state, onPick, onViewerReady, preset, tool, onTo
     // exactly once. When handleWheel() declines, camera-controls handles it.
     const onWheel = (nativeEvent: Event) => {
       const event = nativeEvent as globalThis.WheelEvent;
-      if (scene.handleWheel(event.deltaY, event.clientX, event.clientY, event.ctrlKey)) {
+      if (scene.handleWheel(event.deltaX, event.deltaY, event.clientX, event.clientY, event.ctrlKey)) {
         event.preventDefault();
         event.stopImmediatePropagation();
       }
@@ -283,6 +285,8 @@ export function AssemblyViewer({state, onPick, onViewerReady, preset, tool, onTo
       orthoHeight: () => scene.getOrthoHeight(),
       gizmoTips: () => scene.gizmoTipPoints(),
       visibleWorldHeight: () => scene.visibleWorldHeight(),
+      surfacePointAt: (x: number, y: number) => scene.surfacePointAt(x, y),
+      projectClientPoint: (point: [number, number, number]) => scene.projectClientPoint(point),
       /**
        * Resolves once the camera state stops changing. Polling the snapshot is
        * deterministic under load, unlike counting rendered frames (an idle
