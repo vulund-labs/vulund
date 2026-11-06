@@ -1098,22 +1098,27 @@ test('wheel and Shift+middle zoom the model in orthographic mode', async ({page}
   const extent = () => page.evaluate(() => window.__vulundViewer!.orthoHeight());
   const start = await extent();
 
-  // Wheel zooms in: the visible orthographic height shrinks. Two modest
-  // notches rather than one huge synthetic delta, which would overshoot the
-  // model and make the cursor-stability checks elsewhere vacuous.
+  // Wheel zooms in. The step size follows the platform's wheel units, so
+  // assert direction and accumulation rather than a platform-specific ratio.
   await page.mouse.move(centre.x, centre.y);
   await page.mouse.wheel(0, -30);
+  await settled(page);
+  const oneNotch = await extent();
+  expect(oneNotch).toBeLessThan(start);
   await page.mouse.wheel(0, -30);
   await settled(page);
   const zoomedIn = await extent();
-  expect(zoomedIn).toBeLessThan(start * 0.9);
+  expect(zoomedIn).toBeLessThan(oneNotch);
 
   // Wheel back out: the visible height grows again.
   await page.mouse.wheel(0, 30);
+  await settled(page);
+  const oneOut = await extent();
+  expect(oneOut).toBeGreaterThan(zoomedIn);
   await page.mouse.wheel(0, 30);
   await settled(page);
   const zoomedOut = await extent();
-  expect(zoomedOut).toBeGreaterThan(zoomedIn * 1.05);
+  expect(zoomedOut).toBeGreaterThan(oneOut);
 
   // Shift + middle drag must zoom the model, not just slide the eye.
   await page.keyboard.down('Shift');
