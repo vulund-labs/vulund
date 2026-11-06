@@ -259,12 +259,29 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
                   className={`tree-item kind-${row.kind}`}
                   tabIndex={index === focusedIndex ? 0 : -1}
                   onFocus={() => setFocusedId(row.id)}
-                  onClick={(event) => {
+                  onClick={() => {
+                    // Left click is ordinary selection/expansion only.
                     setFocusedId(row.id);
-                    if (row.kind === 'workspace' || row.kind === 'folder') openMenu(row, event.currentTarget);
+                    if (row.kind === 'workspace' || row.kind === 'folder') onToggleExpanded(row.id);
                     else if (row.kind === 'assembly') onOpenDocument(row);
                     else if (row.kind === 'component' && row.partId) onSelectPart(row.partId);
                     else if (row.partIds[0]) onSelectPart(row.partIds[0]);
+                  }}
+                  onContextMenu={(event) => {
+                    // Right click opens the contextual actions menu (the
+                    // keyboard equivalent is the context-menu button / Shift+F10).
+                    if (row.kind !== 'workspace' && row.kind !== 'folder') return;
+                    event.preventDefault();
+                    setFocusedId(row.id);
+                    openMenu(row, event.currentTarget);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                      if (row.kind !== 'workspace' && row.kind !== 'folder') return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      openMenu(row, event.currentTarget);
+                    }
                   }}
                 >
                   <span className="tree-icon" aria-hidden="true">

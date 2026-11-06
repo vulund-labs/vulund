@@ -764,17 +764,22 @@ test('wheel zoom keeps the surface point under the cursor fixed in both projecti
     expect(picked, `expected geometry under the cursor in ${projection}`).not.toBeNull();
 
     await page.mouse.move(px, py);
-    for (const delta of [-30, -30, 30]) {
-      const before = await project(anchor!);
-      expect(before).not.toBeNull();
-      await page.mouse.wheel(0, delta);
-      await settled(page);
-      const after = await project(anchor!);
-      expect(after, `anchor left the view in ${projection}`).not.toBeNull();
-      expect(
-        Math.hypot(after!.x - before!.x, after!.y - before!.y),
-        `cursor-centred zoom drift in ${projection}`,
-      ).toBeLessThan(3);
+    // Plain wheel and Ctrl+wheel/pinch must both keep the anchor pinned.
+    for (const ctrl of [false, true]) {
+      for (const delta of [-30, -30, 30]) {
+        const before = await project(anchor!);
+        expect(before).not.toBeNull();
+        if (ctrl) await page.keyboard.down('Control');
+        await page.mouse.wheel(0, delta);
+        if (ctrl) await page.keyboard.up('Control');
+        await settled(page);
+        const after = await project(anchor!);
+        expect(after, `anchor left the view in ${projection}${ctrl ? ' (ctrl)' : ''}`).not.toBeNull();
+        expect(
+          Math.hypot(after!.x - before!.x, after!.y - before!.y),
+          `cursor-centred zoom drift in ${projection}${ctrl ? ' (ctrl)' : ''}`,
+        ).toBeLessThan(3);
+      }
     }
   }
 });
@@ -1229,8 +1234,11 @@ test('folders expand, create, rename and survive a reload', async ({page}) => {
   await page.getByTestId('chevron-folder-drivetrain').click();
   await expect(page.locator('#assembly-node-doc-assembly')).toBeVisible();
 
-  // Folder label opens the contextual menu.
-  await page.locator('#assembly-node-folder-drivetrain').click();
+  // Right click opens the contextual menu; left click does not.
+  const folderLabel = page.locator('#assembly-node-folder-drivetrain');
+  await folderLabel.click();
+  await expect(page.getByTestId('context-menu')).toHaveCount(0);
+  await folderLabel.click({button: 'right'});
   const menu = page.getByTestId('context-menu');
   await expect(menu).toBeVisible();
   await expect(menu.getByRole('menuitem')).toHaveCount(3);
@@ -1245,7 +1253,7 @@ test('folders expand, create, rename and survive a reload', async ({page}) => {
   await expect(created).toHaveCount(1);
 
   // Rename it.
-  await page.locator('#assembly-node-folder-drivetrain').click();
+  await page.locator('#assembly-node-folder-drivetrain').click({button: 'right'});
   page.once('dialog', (dialog) => dialog.accept('Bearing stack A'));
   await page.getByTestId('context-menu').getByRole('menuitem', {name: 'Rename folder'}).click();
   await expect(page.getByRole('treeitem').filter({hasText: 'Bearing stack A'})).toHaveCount(1);
@@ -1260,9 +1268,61 @@ test('folders expand, create, rename and survive a reload', async ({page}) => {
   await tree.getByRole('treeitem');
 });
 
+test('right click opens the row menu while left click selects or expands', async ({page}) => {
+  await openWorkspace(page);
+
+  // Left click on a folder toggles expansion and opens no menu.
+  const folder = page.locator('#assembly-node-folder-drivetrain');
+  await folder.click();
+  await expect(page.getByTestId('context-menu')).toHaveCount(0);
+  await expect(page.locator('#assembly-node-doc-assembly')).toHaveCount(0); // collapsed
+  await folder.click();
+  await expect(page.locator('#assembly-node-doc-assembly')).toBeVisible(); // re-expanded
+
+  // Right click opens the menu without collapsing the folder.
+  await folder.click({button: 'right'});
+  const menu = page.getByTestId('context-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem')).toHaveCount(3);
+  await expect(page.locator('#assembly-node-doc-assembly')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('context-menu')).toHaveCount(0);
+
+  // Documents: left click still opens/selects, right click leaves it closed.
+  await page.locator('#assembly-node-doc-assembly').click();
+  await expect(page.getByTestId('context-menu')).toHaveCount(0);
+  await expect(page.getByTestId('selection-assembly')).toBeVisible();
+  await page.locator('#assembly-node-doc-assembly').click({button: 'right'});
+  await expect(page.getByTestId('context-menu')).toHaveCount(0);
+
+  // Workspace row: left click collapses (no menu), right click opens the menu.
+  const workspace = page.locator('#assembly-node-ws-demo');
+  await workspace.click();
+  await expect(page.getByTestId('context-menu')).toHaveCount(0);
+  await workspace.click({button: 'right'});
+  await expect(page.getByTestId('context-menu')).toBeVisible();
+  await expect(page.getByTestId('context-menu').getByRole('menuitem', {name: 'New folder'})).toBeVisible();
+  await page.keyboard.press('Escape');
+});
+
+test('the folder menu is reachable from the keyboard', async ({page}) => {
+  await openWorkspace(page);
+  const folder = page.locator('#assembly-node-folder-drivetrain');
+  await folder.focus();
+  // The ContextMenu key and Shift+F10 both open the row menu.
+  await page.keyboard.press('Shift+F10');
+  await expect(page.getByTestId('context-menu')).toBeVisible();
+  await expect(page.getByTestId('context-menu').getByRole('menuitem', {name: 'New folder'})).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // The explicit actions button remains a mouse/keyboard alternative.
+  await page.getByTestId('folder-actions-folder-drivetrain').click();
+  await expect(page.getByTestId('context-menu')).toBeVisible();
+});
+
 test('deleting a folder explains the destructive action and asks first', async ({page}) => {
   await openWorkspace(page);
-  await page.locator('#assembly-node-folder-drivetrain').click();
+  await page.locator('#assembly-node-folder-drivetrain').click({button: 'right'});
   let prompt = '';
   let accepted = false;
   page.once('dialog', (dialog) => {
@@ -1288,7 +1348,7 @@ test('new workspace can be created from the Workspaces title', async ({page}) =>
   await addButton.click();
   const item = page.getByRole('treeitem').filter({hasText: 'Shop 2'});
   await expect(item).toHaveCount(1);
-  await page.getByRole('treeitem').filter({hasText: 'Shop 2'}).locator('.tree-item').click();
+  await page.getByRole('treeitem').filter({hasText: 'Shop 2'}).locator('.tree-item').click({button: 'right'});
   await expect(page.getByTestId('context-menu')).toBeVisible();
   await expect(page.getByTestId('context-menu').getByRole('menuitem', {name: 'Delete workspace and contents…'})).toBeVisible();
 });

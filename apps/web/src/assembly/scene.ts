@@ -245,29 +245,18 @@ export class AssemblyScene {
     // must zoom in every preset. camera-controls maps it to ACTION.ZOOM, which
     // on a perspective camera does not change the view, so dolly explicitly.
     if (ctrlKey) {
-      if (this.projection === 'orthographic') {
-        this.zoomOrthoToCursor(clientX, clientY, deltaY);
-        return true;
-      }
-      const distance = Math.max(0.01, this.cameraControls.distance);
-      // Same per-notch feel as the native wheel (~15% per 30 units). Negative
-      // deltaY (wheel up / pinch in) zooms in; dolly() subtracts its argument.
-      const factor = Math.exp(-Math.max(-60, Math.min(60, deltaY)) * 0.006);
-      void this.cameraControls.dolly(distance * (1 - 1 / factor), false);
-      this.invalidate();
+      // ctrl+wheel / pinch must anchor on the real surface under the cursor in
+      // both projections: camera-controls' dollyToCursor only anchors the
+      // target plane for perspective, and its ZOOM action is not distance-based.
+      this.zoomToCursor(clientX, clientY, deltaY);
       return true;
     }
     const intent = resolveWheelIntent(this.preset, false);
     if (intent !== 'pan') {
-      // camera-controls compensates cursor-centred dolly for perspective only;
-      // orthographic zoom needs the equivalent target shift.
-      if (this.projection === 'orthographic') {
-        this.zoomOrthoToCursor(clientX, clientY, deltaY);
-        // Handled here: `dollyToCursor` does not compensate orthographic
-        // cameras, and letting the native listener also zoom would double it.
-        return true;
-      }
-      return false;
+      // Both projections use the explicit anchor path so a mesh point under
+      // the cursor stays under it; handled once, native listener stopped.
+      this.zoomToCursor(clientX, clientY, deltaY);
+      return true;
     }
     // Both scroll axes, converted once through the pixel→world scale.
     const clampPixels = (value: number) => Math.max(-120, Math.min(120, value));
@@ -278,52 +267,79 @@ export class AssemblyScene {
   }
 
   /**
-   * Orthographic zoom that keeps the point under the cursor fixed.
+   * Cursor-anchored zoom for both projections, applied exactly once.
    *
-   * camera-controls compensates cursor-centred dolly for perspective cameras
-   * only. For orthographic the same result is derived analytically: zooming by
-   * `factor` about the target moves a point at normalised offset (u,v) by
-   * (1 - 1/factor) of its distance from the centre, so the target is shifted by
-   * the opposite amount in camera-plane units.
+   * A fixed world anchor A is captured from the geometry under the cursor
+   * *before* zooming (falling back to the camera-facing plane at the target
+   * when the ray misses). Then:
+   *   perspective: scale eye C and target T about A by s = Dnew / D,
+   *                giving C' = A + s(C - A), T' = A + s(T - A).
+   *   orthographic: translate C and T by the camera-plane offset O of the
+   *                 cursor times (1 - z / znew).
+   * Both keep A pinned to the same pixel. The native listener is stopped by the
+   * caller, so nothing is applied twice.
    */
-  private zoomOrthoToCursor(clientX: number, clientY: number, deltaY: number) {
+  private zoomToCursor(clientX: number, clientY: number, deltaY: number) {
     const [u, v] = this.clientToNdc(clientX, clientY);
-    const factor = Math.exp(-deltaY * 0.006);
-    const next = Math.max(0.05, Math.min(40, this.orthographic.zoom * factor));
-    const applied = next / this.orthographic.zoom;
-    if (!Number.isFinite(applied) || applied <= 0) return;
+    const anchor = this.surfacePointUnder(u, v);
+    if (!anchor) return;
 
-    const rect = this.canvas.getBoundingClientRect();
-    const extent = this.getOrthoHeight();
-    const aspect = Math.max(0.2, rect.width / Math.max(1, rect.height));
     const camera = this.activeCamera();
-    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
-    const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
-    // World distance from the view centre to the cursor at the old extent.
-    const dxWorld = (u * extent * aspect) / 2;
-    const dyWorld = (v * extent) / 2;
-    // Zoom about the target scales that offset by 1/applied; shift the target
-    // so the same world point stays under the pointer.
-    const shift = 1 - 1 / applied;
-    const offset = right.multiplyScalar(dxWorld * shift).add(up.multiplyScalar(dyWorld * shift));
-
+    camera.updateMatrixWorld();
     const target = new THREE.Vector3();
-    this.cameraControls.getTarget(target, true);
     const position = new THREE.Vector3();
+    this.cameraControls.getTarget(target, true);
     this.cameraControls.getPosition(position, true);
 
-    void this.cameraControls.zoomTo(next, false);
-    this.orthographic.zoom = next;
-    this.orthographic.updateProjectionMatrix();
-    void this.cameraControls.setLookAt(
-      position.x + offset.x,
-      position.y + offset.y,
-      position.z + offset.z,
-      target.x + offset.x,
-      target.y + offset.y,
-      target.z + offset.z,
-      false,
-    );
+    // camera-controls' own wheel response, so the feel is not arbitrary:
+    // q = deltaY / k and distanceFactor = 0.95 ^ (-q * dollySpeed).
+    const deltasPerLine = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? 1 : 3;
+    // Wheel up (negative deltaY) zooms in, so the distance shrinks.
+    const q = Math.max(-120, Math.min(120, deltaY)) / (10 * deltasPerLine);
+    // Distance multiplier: wheel up (q < 0) must shorten the distance.
+    const distanceFactor = Math.pow(0.95, -q * this.cameraControls.dollySpeed);
+    const distance = Math.max(0.01, position.distanceTo(target));
+
+    if (this.projection === 'orthographic') {
+      const zOld = Math.max(1e-6, this.orthographic.zoom);
+      // zoom is the inverse of extent: zooming in means a larger zoom value.
+      const zNew = Math.max(0.05, Math.min(40, zOld / distanceFactor));
+      if (zNew === zOld) return;
+      const extent = this.getOrthoHeight();
+      const rect = this.canvas.getBoundingClientRect();
+      const aspect = Math.max(0.2, rect.width / Math.max(1, rect.height));
+      const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+      const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+      // Offset of the cursor from the view centre, in camera-plane world units.
+      const shift = 1 - zOld / zNew;
+      const offset = right
+        .multiplyScalar(((u * extent * aspect) / 2) * shift)
+        .add(up.multiplyScalar(((v * extent) / 2) * shift));
+      void this.cameraControls.setLookAt(
+        position.x + offset.x,
+        position.y + offset.y,
+        position.z + offset.z,
+        target.x + offset.x,
+        target.y + offset.y,
+        target.z + offset.z,
+        false,
+      );
+      void this.cameraControls.zoomTo(zNew, false);
+      this.orthographic.zoom = zNew;
+      this.orthographic.updateProjectionMatrix();
+      this.invalidate();
+      return;
+    }
+
+    const scale = distanceFactor;
+    const nextDistance = distance * scale;
+    if (!Number.isFinite(scale) || nextDistance < this.cameraControls.minDistance ||
+        nextDistance > this.cameraControls.maxDistance) {
+      return;
+    }
+    const cNew = anchor.clone().add(position.clone().sub(anchor).multiplyScalar(scale));
+    const tNew = anchor.clone().add(target.clone().sub(anchor).multiplyScalar(scale));
+    void this.cameraControls.setLookAt(cNew.x, cNew.y, cNew.z, tNew.x, tNew.y, tNew.z, false);
     this.invalidate();
   }
 
