@@ -8,3 +8,6 @@ The private `dev-harness` sibling owns orchestration, source archives, environme
 
 
 Integration smoke fixture for the disposable protection branch.
+
+
+Integration smoke fixture round two for the disposable protection branch.
