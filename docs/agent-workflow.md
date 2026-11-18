@@ -34,4 +34,4 @@ Before replacing a worker, prove the predecessor stopped with `orca orchestratio
 
 Orca Mobile is a companion for checking agents, reviewing changes and starting tasks away from the desk; it is not a second writer. A phone pairs to a running desktop Orca with `orca pair --mobile`. Pairing is LAN/tailnet-only unless Relay is enabled, and Relay needs a signed-in desktop app; a phone cannot create pairing offers.
 
-Keep implementation, commits, full checks and merges on the desktop. A phone terminal uses a phone-sized fit and can temporarily own the shared terminal layout, which makes long checks unreliable evidence. Do not use mobile to bypass the one-writer rule or to substitute for the required local check.
+The paired phone is a client of the same running Mac, not a second writer or separate execution host. Tasks, tests and merges execute on that Mac, which must stay awake and reachable for the phone to direct them under the same project rules: one active writer, required checks, independent review and branch protections.
