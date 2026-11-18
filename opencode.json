@@ -1,0 +1,18 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "nebius/deepseek-ai/DeepSeek-V4.1-Flash-1017",
+  "permission": {
+    "bash": "allow",
+    "edit": "allow",
+    "webfetch": "deny",
+    "websearch": "deny",
+    "external_directory": {
+      "~/projects/vulund/dev-harness/*": "allow",
+      "~/orca/workspaces/dev-harness/*": "allow"
+    }
+  },
+  "tools": {
+    "webfetch": false,
+    "websearch": false
+  }
+}
