@@ -1,6 +1,6 @@
 # Agent workflow in Orca
 
-This project is developed in Orca with supervised agents. Load the installed, version-matched guides with `orca skills get orca-cli` and `orca skills get orchestration` before acting; the recovery path in `orca skills get orchestration --reference recovery-and-cleanup` applies when a worker fails or stops.
+This project is developed in Orca with supervised agents. Load the installed, version-matched guides with `orca skills get orca-cli` and `orca skills get orchestration` before acting; the recovery path in `orca skills get orchestration --reference references/recovery-and-cleanup.md` applies when a worker fails or stops.
 
 ## Roles
 
@@ -22,7 +22,7 @@ Install locked dependencies with `npm ci --ignore-scripts` and the pinned browse
 
 Use real Playwright assertions and behavioral tests. Do not weaken a required check or add fake tests to make a gate pass. Report failures and skipped checks explicitly with the exact commit and file scope; a failing required check means the task is not accepted.
 
-The coordinator handles branch publication after required CI and independent review pass. An independent Codex reviewer may submit approval through the existing delegated GitHub owner login for an App-authored PR; the coordinator may merge after that. Keep branch protections. Deployment, cloud work, unrelated destructive actions, missing requirements and unavailable GitHub access remain separate decisions.
+The coordinator publishes the branch and opens the App-authored PR. An independent Codex reviewer may submit approval through the existing delegated GitHub owner identity; the coordinator merges only after required CI and independent review pass for the exact head. Keep branch protections. Deployment, cloud work, unrelated destructive actions, missing requirements and unavailable GitHub access remain separate decisions.
 
 ## Recovery
 
