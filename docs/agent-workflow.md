@@ -28,7 +28,11 @@ The coordinator publishes the branch and opens the App-authored PR. An independe
 
 Recover on the same task, worktree and branch. Preserve pending changes and the recorded head; do not create a replacement worktree, reset the branch, force-push, or reset Orca coordination state to hide a failure.
 
+With OpenCode 1.18.5, a message to a completed worker accepted input without a confirmed new turn. Start corrections with a fresh supervised worker in the same worktree once the previous assignment has settled. Give it a self-contained brief and launch with the project model configured in `opencode.json`. Use native `send` for messages to active workers.
+
 Before replacing a worker, prove the predecessor stopped with `orca orchestration worker-list` and `worker-show`. Silence, a timeout, or unverifiable liveness does not prove exit. Retry a failed or stopped worker once on the same task and worktree with `worker-start --task <task-id> --retry-of <dispatch-id>`, then escalate to Codex. Follow the installed recovery guide for guarded stop, release or abandonment; only the explicit user may reopen a Task after the retry circuit breaker.
+
+If a correction was accepted but its turn is unconfirmed, inspect that dispatch with `worker-show`. When authorized to cancel it, use `worker-stop --dispatch <dispatch-id>` and confirm it stopped before retrying the same task in the same worktree. Keep a single active writer and use the installed Orca commands for recovery.
 
 ## Mobile client
 
