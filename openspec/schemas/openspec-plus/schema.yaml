@@ -1,0 +1,44 @@
+name: openspec-plus
+version: 1
+description: Behavior and verification agreed before implementation, with evidence retained after checks.
+artifacts:
+  - id: proposal
+    generates: "proposal.md"
+    description: Describe the intended change and its owner.
+    template: proposal.md
+    instruction: Describe the intended change and its owner.
+    requires: []
+  - id: specs
+    generates: "specs/**/*.md"
+    description: Write a capability delta with observable requirements and scenarios.
+    template: specs.md
+    instruction: Write a capability delta with observable requirements and scenarios.
+    requires: [proposal]
+  - id: design
+    generates: "design.md"
+    description: Explain design choices, constraints and relevant source evidence.
+    template: design.md
+    instruction: Explain design choices, constraints and relevant source evidence.
+    requires: [proposal]
+  - id: verification
+    generates: "verification.md"
+    description: Define the baseline, independent expected answer and how a wrong implementation would be detected.
+    template: verification.md
+    instruction: Define the baseline, independent expected answer and how a wrong implementation would be detected.
+    requires: [specs]
+  - id: tasks
+    generates: "tasks.md"
+    description: List ordered implementation and verification tasks.
+    template: tasks.md
+    instruction: List ordered implementation and verification tasks.
+    requires: [design, verification]
+  - id: evidence
+    generates: "evidence.md"
+    description: Complete only after running the checks. Record outcomes, revisions and independent review status.
+    template: evidence.md
+    instruction: Complete only after running the checks. Record outcomes, revisions and independent review status.
+    requires: [tasks]
+apply:
+  requires: [tasks]
+  tracks: tasks.md
+  instruction: Run the baseline, implement approved tasks and record observed evidence before archiving.

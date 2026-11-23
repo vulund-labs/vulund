@@ -1,0 +1,4 @@
+schema: openspec-plus
+context: |
+  Vulund owns the product requirements for its engineering workspace.
+  This repository begins with specifications only. Link independent evidence to each acceptance criterion.
