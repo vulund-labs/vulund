@@ -1,0 +1,20 @@
+{
+  "id": "10-open-profile",
+  "input": {
+    "file": "10-open-profile.dxf"
+  },
+  "expectedOutput": {
+    "closed": false,
+    "edgeCount": 3
+  },
+  "metadata": {
+    "origin": "original Vulund control recipe v1",
+    "tags": [
+      "malformed-geometry",
+      "open-contour"
+    ],
+    "review": "analytic construction; human-review-pending",
+    "splitGroup": "10-open-profile",
+    "pricing": "No material costs, machining rates or quotes are inferred."
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "id": "04-inch-box",
+  "input": {
+    "file": "04-inch-box.step",
+    "declaredUnits": "INCH"
+  },
+  "expectedOutput": {
+    "solidCount": 1,
+    "volumeMm3": 16387.064,
+    "volumeAbsoluteToleranceMm3": 1e-05
+  },
+  "metadata": {
+    "origin": "original Vulund control recipe v1",
+    "tags": [
+      "step",
+      "analytic-volume",
+      "units"
+    ],
+    "review": "analytic construction; human-review-pending",
+    "splitGroup": "04-inch-box",
+    "pricing": "No material costs, machining rates or quotes are inferred."
+  }
+}

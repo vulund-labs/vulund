@@ -1,0 +1,18 @@
+{
+  "id": "11-duplicate-edge",
+  "input": {
+    "file": "11-duplicate-edge.dxf"
+  },
+  "expectedOutput": {
+    "duplicateEdgePairs": 1
+  },
+  "metadata": {
+    "origin": "original Vulund control recipe v1",
+    "tags": [
+      "duplicate-geometry"
+    ],
+    "review": "analytic construction; human-review-pending",
+    "splitGroup": "11-duplicate-edge",
+    "pricing": "No material costs, machining rates or quotes are inferred."
+  }
+}

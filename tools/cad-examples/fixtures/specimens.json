@@ -1,0 +1,80 @@
+{
+  "flat-cut-plate.step": {
+    "tags": ["flat-cutting", "holemaking"],
+    "expected": {"solids": 1, "volumeFormulaMm3": "80*45*4 - 2*pi*4**2*4", "dimensionsMm": [80, 45, 4]},
+    "shop": {"route": ["laser cut"], "stock": "4 mm mild-steel sheet", "quantity": 10}
+  },
+  "flat-cut-plate.dxf": {
+    "tags": ["flat-cutting", "cut-contours"],
+    "expected": {"outerSizeMm": [80, 45], "holeCentersMm": [[15, 22.5], [65, 22.5]], "holeRadiusMm": 4, "layers": {"CUT": 3}}
+  },
+  "l-bracket.step": {
+    "tags": ["sheet-metal", "bending"],
+    "expected": {"solids": 1, "volumeFormulaMm3": "60*2*(32+16) + 60*3*pi", "bends": 1, "insideRadiusMm": 2},
+    "shop": {"route": ["laser cut", "press brake"], "stock": "2 mm mild-steel sheet", "quantity": 5, "kFactor": 0.4, "bendAngleDeg": 90}
+  },
+  "l-bracket.dxf": {
+    "tags": ["sheet-metal", "bending", "flat-pattern"],
+    "expected": {"outerSizeMm": [60, 52.39822971502571], "layers": {"CUT": 1, "BEND": 1}, "bendAllowanceMmPerBend": 4.39822971502571}
+  },
+  "u-channel.step": {
+    "tags": ["sheet-metal", "bending"],
+    "expected": {"solids": 1, "volumeFormulaMm3": "60*2*(32+2*16) + 2*60*3*pi", "bends": 2, "insideRadiusMm": 2},
+    "shop": {"route": ["laser cut", "press brake"], "stock": "2 mm mild-steel sheet", "quantity": 5, "kFactor": 0.4, "bendAngleDeg": 90}
+  },
+  "u-channel.dxf": {
+    "tags": ["sheet-metal", "bending", "flat-pattern"],
+    "expected": {"outerSizeMm": [60, 72.79645943005142], "layers": {"CUT": 1, "BEND": 2}, "bendAllowanceMmPerBend": 4.39822971502571}
+  },
+  "welded-bracket.step": {
+    "tags": ["welding", "assembly"],
+    "expected": {"solids": 2, "volumeFormulaMm3": "60*35*4 + 60*4*22", "occurrences": 2},
+    "shop": {"route": ["laser cut members", "fixture", "MIG fillet weld"], "stock": "4 mm mild-steel sheet", "quantity": 1, "weld": {"legMm": 3, "lengthMm": 60, "sides": 2, "joint": "upright-to-base T joint"}}
+  },
+  "welded-bracket-base.dxf": {
+    "group": "welded-bracket",
+    "tags": ["welding", "flat-pattern", "flat-cutting"],
+    "expected": {"member": "base only", "outerSizeMm": [60, 35], "layers": {"CUT": 1}}
+  },
+  "milled-housing.step": {
+    "tags": ["cnc-milling", "pocket", "holemaking"],
+    "expected": {"solids": 1, "volumeFormulaMm3": "70*50*20 - 50*30*14 - 4*pi*2**2*20", "pocketMm": [50, 30, 14], "throughHoleDiameterMm": 4, "holeCount": 4},
+    "shop": {"route": ["face", "rough and finish pocket", "drill"], "quantity": 5, "stock": "75 × 55 × 22 mm aluminum block"}
+  },
+  "two-setup-block.step": {
+    "tags": ["cnc-milling", "holemaking", "multiple-setups"],
+    "expected": {"solids": 1, "volumeFormulaMm3": "40*32*24 - pi*3**2*24 - pi*2.5**2*10", "holeAxes": ["Z through", "X blind"], "sideHoleDepthMm": 10},
+    "shop": {"route": ["drill through in Z", "reorient", "drill blind in X"], "quantity": 5, "stock": "aluminum rectangular block"}
+  },
+  "turned-shaft.step": {
+    "tags": ["turning", "chamfer", "shoulder"],
+    "expected": {"solids": 1, "volumeFormulaMm3": "pi*((9**2+9*10+10**2)/3 + 27*10**2 + 21*7**2 + (7**2+7*6+6**2)/3)", "diametersMm": [20, 14], "lengthMm": 50},
+    "shop": {"route": ["face", "turn shoulders", "chamfer", "part off"], "stock": "22 mm round steel", "quantity": 10}
+  },
+  "turned-bushing.step": {
+    "tags": ["turning", "boring", "chamfer"],
+    "expected": {"solids": 1, "volumeFormulaMm3": "pi*((11**2+11*12+12**2)/3 + 4*12**2 + 15*9**2 - 20*5**2)", "outerDiametersMm": [24, 18], "boreDiameterMm": 10},
+    "shop": {"route": ["face", "turn", "drill pilot", "bore", "chamfer", "part off"], "stock": "26 mm round steel", "quantity": 10}
+  },
+  "open-shell.step": {
+    "tags": ["import", "open-shell"],
+    "expected": {"solids": 0, "faces": 1, "areaMm2": 600}
+  },
+  "mixed-root.step": {
+    "tags": ["import", "partial-transfer"],
+    "expected": {"rootsInFile": 2, "goodRoot": 1, "damagedRoot": 2, "solids": 1, "volumeFormulaMm3": "4*5*6"}
+  },
+  "malformed.step": {
+    "tags": ["import", "malformed"],
+    "expected": {"read": "reject"}
+  },
+  "nesting-job.dxf": {
+    "tags": ["flat-cutting", "nesting", "stock"],
+    "expected": {"outerSizeMm": [200, 100], "layers": {"CUT": 2, "STOCK": 1}, "partDimensionsMm": [[40, 25], [30, 20]]},
+    "shop": {"route": ["nest", "laser cut"], "stock": "200 × 100 × 2 mm sheet", "quantitiesByOutline": [5, 3], "minSpacingMm": 2, "marginMm": 3}
+  },
+  "mixed-cut-etch.dxf": {
+    "tags": ["flat-cutting", "marking", "annotation"],
+    "expected": {"outerSizeMm": [50, 25], "layers": {"CUT": 1, "ETCH": 1, "ANNOTATION": 1}, "etchLengthMm": 17, "annotationText": "PART A"}
+  }
+}

@@ -1,0 +1,77 @@
+#!/bin/sh
+set -eu
+
+usage() {
+    printf '%s\n' 'Usage: ./dev setup [--with-refs] [--with-cad-examples]'
+}
+
+if [ "$#" -eq 1 ] && [ "$1" = "--help" ]; then
+    usage
+    exit 0
+fi
+
+if [ "${1-}" != setup ]; then
+    usage >&2
+    exit 2
+fi
+shift
+with_refs=0
+with_examples=0
+retry='./dev setup'
+for option do
+    case "$option" in
+        --with-refs) [ "$with_refs" -eq 0 ] || { usage >&2; exit 2; }; with_refs=1 ;;
+        --with-cad-examples) [ "$with_examples" -eq 0 ] || { usage >&2; exit 2; }; with_examples=1 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+    retry="$retry $option"
+done
+
+cd "$(dirname "$0")"
+
+fail() {
+    printf 'Setup failed: %s\nRetry with %s\n' "$1" "$retry" >&2
+    exit "${2:-1}"
+}
+
+for tool in git node npm; do
+    command -v "$tool" >/dev/null 2>&1 || fail "$tool is required. Install it and make it available on PATH."
+done
+
+node -e '
+    const [major, minor] = process.versions.node.split(".").map(Number);
+    if (major < 22 || (major === 22 && minor < 20)) process.exit(1);
+' || fail 'Node.js 22.20 or later is required.'
+
+if [ "$with_refs" -eq 1 ] || [ "$with_examples" -eq 1 ]; then
+    command -v python3 >/dev/null 2>&1 || fail 'python3 is required for optional libraries.'
+    python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' ||
+        fail 'Python 3.11 or later is required for optional libraries.'
+fi
+
+export npm_config_cache="$PWD/.local/npm-cache"
+export XDG_DATA_HOME="$PWD/.local/data"
+export XDG_CONFIG_HOME="$PWD/.local/config"
+export XDG_CACHE_HOME="$PWD/.local/cache"
+export OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1
+
+openspec() {
+    npm exec --yes --package=@fission-ai/openspec@2.1.1 -- openspec "$@"
+}
+
+printf '%s\n' 'Validating the Vulund OpenSpec workspace.'
+openspec schema validate openspec-plus || fail 'OpenSpec schema validation failed.' "$?"
+openspec validate --all --strict || fail 'OpenSpec validation failed.' "$?"
+
+if [ "$with_refs" -eq 1 ]; then
+    printf '%s\n' 'Syncing the Vulund source library.'
+    python3 tools/refs/sync.py || fail 'Source library sync failed. See the diagnostics above.' "$?"
+fi
+
+if [ "$with_examples" -eq 1 ]; then
+    printf '%s\n' 'Syncing the Vulund CAD example library.'
+    python3 tools/cad-examples/sync_examples.py ||
+        fail 'CAD example library sync failed. See the diagnostics above.' "$?"
+fi
+
+printf '%s\n' 'Vulund development setup complete.'

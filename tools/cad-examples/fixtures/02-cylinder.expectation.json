@@ -1,0 +1,23 @@
+{
+  "id": "02-cylinder",
+  "input": {
+    "file": "02-cylinder.step",
+    "declaredUnits": "MM"
+  },
+  "expectedOutput": {
+    "solidCount": 1,
+    "volumeMm3": 785.3981633974482,
+    "volumeAbsoluteToleranceMm3": 1e-05
+  },
+  "metadata": {
+    "origin": "original Vulund control recipe v1",
+    "tags": [
+      "step",
+      "analytic-volume",
+      "units"
+    ],
+    "review": "analytic construction; human-review-pending",
+    "splitGroup": "02-cylinder",
+    "pricing": "No material costs, machining rates or quotes are inferred."
+  }
+}

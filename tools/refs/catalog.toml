@@ -1,0 +1,570 @@
+# Public pins and local reading routes for the source library.
+# Baseline pins and provenance come from the archived dev-harness source lock.
+schema = 1
+
+[[snapshot]]
+id = "freecad"
+project = "freecad"
+version = "1.1.4"
+commit = "4fd3bf320d9566a27e60069fc8387448aaa3a094"
+origin = "https://github.com/FreeCAD/FreeCAD"
+baseline = true
+seed = "freecad"
+archive_tree_sha256 = "322ff8349b7402094dc47c1fc8efe0028dff39800e72f00dcaf8b5071fe5aec6"
+purpose = "Reference for replacing FreeCAD-dependent algorithms; not a runtime dependency"
+license_paths = ["LICENSE"]
+license_note = "Root LGPL-2.1; inspect notices and licenses of each reused file and dependency"
+docs = ["README.md", "src/Doc"]
+docs_candidates = ["https://wiki.freecad.org/"]
+external_docs = ["freecad-wiki"]
+release_url = "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/freecad_source_1.1.4.tar.gz"
+release_sha256 = "674f2c42dc060b71c8b052c70b04a9a995dde6cb868fe568615d3ff3f2717748"
+
+[[snapshot]]
+id = "pythonocc-core"
+project = "pythonocc-core"
+version = "8.0.1.2"
+commit = "6c0a2d8abd516b3142d19cb54bc278f6c264b4b0"
+origin = "https://github.com/tpaviot/pythonocc-core"
+baseline = true
+seed = "pythonocc-core"
+archive_tree_sha256 = "6ef1294265c830cf01c110e2af8a5e17ab7c5b7c8cc0739705ac04b586d61758"
+purpose = "Bindings implementation and API reference for the isolated CAD environment"
+license_paths = ["LICENSE"]
+license_note = "Upstream README states LGPL-3.0; verify file-level terms before reuse"
+docs = ["README.md"]
+docs_candidates = ["https://github.com/tpaviot/pythonocc-documentation"]
+
+[[snapshot]]
+id = "occt"
+project = "occt"
+version = "V8_0_1"
+commit = "b8f597c677811d1f9f4d8a97f5ae2825c0353a42"
+origin = "https://github.com/Open-Cascade-SAS/OCCT"
+baseline = true
+seed = "occt"
+archive_tree_sha256 = "a7824d05355274b14452d73716000d2291f69766a7890a91a64aed388bbc5966"
+purpose = "Native kernel implementation matching pythonocc/OCCT 8.0.1; STEP/XDE, topology, healing, meshing and regression cases"
+license_paths = ["LICENSE_LGPL_21.txt", "OCCT_LGPL_EXCEPTION.txt"]
+license_note = "LGPL-2.1 with OCCT exception; review bundled dependencies and per-file notices"
+docs = ["README.md", "dox"]
+docs_candidates = ["https://dev.opencascade.org/doc/overview"]
+
+[[snapshot]]
+id = "pythonocc-demos"
+project = "pythonocc-demos"
+version = "7.8.1"
+commit = "fbc523e6c79335db148fe98e178faae6d5adcf31"
+origin = "https://github.com/tpaviot/pythonocc-demos"
+baseline = true
+seed = "pythonocc-demos"
+archive_tree_sha256 = "06316998128c5c7f666fcbc18ca41b9d93a0df133a17504afe07571f00f33f09"
+purpose = "Small pythonocc API examples and sample workflows for replacing FreeCAD calls"
+license_paths = ["examples/core_load_step_with_colors.py"]
+license_note = "No root LICENSE at selected release; inspected example headers use LGPL-3.0-or-later; assets and every reused file require separate review"
+docs = ["README.md"]
+
+[[snapshot]]
+id = "ezdxf"
+project = "ezdxf"
+version = "v1.4.5"
+commit = "84ae31976940f99e6d5f4d3b2e9131da02b574fe"
+origin = "https://github.com/mozman/ezdxf"
+baseline = true
+seed = "ezdxf"
+archive_tree_sha256 = "1573beed2e83f7a6e4730cad5252c3484b7a39954250d478379a3edbfccbd725"
+purpose = "DXF entities, block transforms, text, recover/audit and drawing edge cases"
+license_paths = ["LICENSE"]
+license_note = "MIT root terms; review fonts, examples and third-party notices separately"
+docs = ["README.md", "docs"]
+docs_candidates = ["https://ezdxf.mozman.at/docs"]
+
+[[snapshot]]
+id = "analysis-situs"
+project = "analysis-situs"
+version = "v2026.1.1"
+commit = "3c3ec3ff077ef71eaee39dc062e01aada475808f"
+origin = "https://gitlab.com/ssv/AnalysisSitus"
+baseline = true
+seed = "analysis-situs"
+archive_tree_sha256 = "cbc328fa910d6cf60f2d08a0be1c782831d8d6925a35ca25f9fcbfbcee5eff26"
+purpose = "OCCT-based shape interrogation, attributed adjacency graphs and public feature recognition algorithms"
+license_paths = ["LICENSE"]
+license_note = "BSD-3-Clause core; commercial extensions and third-party components are outside this clearance"
+docs = ["README.md", "docs"]
+docs_candidates = ["https://analysissitus.org/"]
+
+[[snapshot]]
+id = "freecad-sheetmetal"
+project = "freecad-sheetmetal"
+version = "snapshot-cbf6595b68ad"
+commit = "cbf6595b68ad015266923749c160c3555a72e1fd"
+origin = "https://github.com/shaise/FreeCAD_SheetMetal"
+baseline = true
+seed = "freecad-sheetmetal"
+archive_tree_sha256 = "3c402107a0a414eaa6b4c9049696f9ef7cee4a2ed5e78ae9c2f199815ae4b560"
+purpose = "Thickness estimation, bends, K-factor material data and unfolding algorithms to port away from FreeCAD"
+license_paths = ["LICENSE"]
+license_note = "LGPL root/file notices differ in version wording; preserve exact file-level notices and review dependency closure"
+docs = ["README.md"]
+docs_candidates = ["https://wiki.freecad.org/SheetMetal_Workbench"]
+
+[[snapshot]]
+id = "jagua-rs"
+project = "jagua-rs"
+version = "v1.1.0"
+commit = "9a0b28d86ec05ef287c0b641269be83b6f29c230"
+origin = "https://github.com/JeroenGar/jagua-rs"
+baseline = true
+seed = "jagua-rs"
+archive_tree_sha256 = "23d7291943760c81847a5d7573d7765a55f960afd3c84812dca4aca71f9f090c"
+purpose = "Rust geometric feasibility/collision backend for irregular nesting, spatial constraints and benchmarks"
+license_paths = ["LICENSE"]
+license_note = "MPL-2.0; do not assume sparrow's MIT license covers this dependency"
+docs = ["README.md", "docs"]
+docs_candidates = ["https://jeroengar.github.io/jagua-rs/jagua_rs/"]
+
+[[snapshot]]
+id = "sparrow"
+project = "sparrow"
+version = "v0.3.0"
+commit = "c5e64b3b7a0e102de851f44c1f8dd2520a30633b"
+origin = "https://github.com/JeroenGar/sparrow"
+baseline = true
+seed = "sparrow"
+archive_tree_sha256 = "bae6ccdf662733a8a9ab8b04c5c18c556433d0346e7b25332d8e684aa17de359"
+purpose = "Rust strip-packing optimization, time-bounded search, seeds, warm starts and benchmarks"
+license_paths = ["LICENSE"]
+license_note = "MIT root; jagua-rs dependency has separate MPL-2.0 terms"
+docs = ["README.md"]
+
+[[snapshot]]
+id = "cavalier-contours"
+project = "cavalier-contours"
+version = "0.9.0"
+commit = "22887a824d22cd8ab50968a551f34cdb4508127f"
+origin = "https://github.com/jbuckmccready/cavalier_contours"
+baseline = true
+seed = "cavalier-contours"
+archive_tree_sha256 = "73934819d3811bac926ebea58e9327427f02f925e49cacafa72d1d19753b8dea"
+purpose = "Rust line/arc-preserving polyline offsets and Boolean operations for contour preparation"
+license_paths = ["LICENSE-APACHE", "LICENSE-MIT"]
+license_note = "MIT OR Apache-2.0 for library; inspect FFI/demo dependencies separately"
+docs = ["README.md"]
+docs_candidates = ["https://docs.rs/cavalier_contours"]
+
+[[snapshot]]
+id = "clipper2"
+project = "clipper2"
+version = "Clipper2_2.0.1"
+commit = "21ebba05db8894f0c7217ad35ea518080f324946"
+origin = "https://github.com/AngusJohnson/Clipper2"
+baseline = true
+seed = "clipper2"
+archive_tree_sha256 = "68a3f5f86e5d4402f09442042da37c42eb325c071b1dbf91ce9bfcba900507da"
+purpose = "Polygon clipping, offsets and numeric scaling reference for contour preparation"
+license_paths = ["LICENSE"]
+license_note = "Boost Software License 1.0 root; do not assume an arbitrary Rust wrapper has the same provenance"
+docs = ["README.md"]
+docs_candidates = ["https://www.angusj.com/clipper2/Docs/Overview.htm"]
+
+[[snapshot]]
+id = "threejs"
+project = "threejs"
+version = "r186"
+commit = "9b4a2ac29c63ccb43fd51c5661f2f873ac2c39b8"
+origin = "https://github.com/mrdoob/three.js"
+baseline = true
+seed = "threejs"
+archive_tree_sha256 = "8253b8f3ec7e03ed34d11d2477b9c30e0e6bae00812fc67d6855aa19f0bf87c2"
+purpose = "Rendering, scene hierarchy, controls, instancing, clipping and glTF integration"
+license_paths = ["LICENSE"]
+license_note = "MIT core; example assets, fonts, codecs and external loaders require separate notices"
+docs = ["README.md", "docs", "manual"]
+docs_candidates = ["https://threejs.org/manual/"]
+
+[[snapshot]]
+id = "three-mesh-bvh"
+project = "three-mesh-bvh"
+version = "v0.9.16"
+commit = "79dd84170de5066bcadff155a2d78fd243b1b14b"
+origin = "https://github.com/gkjohnson/three-mesh-bvh"
+baseline = true
+seed = "three-mesh-bvh"
+archive_tree_sha256 = "86251ad8d266f622efa75bbd533d3df4217e70fd118ad8cf58f8aaf28242fd2e"
+purpose = "Accelerated mesh picking, intersection queries and browser selection examples"
+license_paths = ["LICENSE"]
+license_note = "MIT root; mesh queries are not exact BRep manufacturing analysis"
+docs = ["README.md", "docs"]
+docs_candidates = ["https://gkjohnson.github.io/tools/docs/three-mesh-bvh/"]
+
+[[snapshot]]
+id = "online3dviewer"
+project = "online3dviewer"
+version = "0.18.0"
+commit = "0473d9befb60975ad1fd3b08e89c9649e647c8ea"
+origin = "https://github.com/kovacsv/Online3DViewer"
+baseline = true
+seed = "online3dviewer"
+archive_tree_sha256 = "c92ca48d44d8a4646ec18301c4acb213c06ac518625831e6c47765418af771d6"
+purpose = "Browser CAD/mesh import, model hierarchy, materials and viewer interaction reference"
+license_paths = ["LICENSE.md"]
+license_note = "MIT application/library; imported OCCT/WASM and other dependencies have distinct licenses"
+docs = ["README.md", "docs"]
+docs_candidates = ["https://kovacsv.github.io/Online3DViewer"]
+
+[[snapshot]]
+id = "occt-import-js"
+project = "occt-import-js"
+version = "0.0.23"
+commit = "c2148e54b456b571238d35cac037d304053d64b2"
+origin = "https://github.com/kovacsv/occt-import-js"
+baseline = true
+seed = "occt-import-js"
+archive_tree_sha256 = "672ced1332594bd8d7037fcbd175b438050053dbf880fd3d782435d4db0f1538"
+purpose = "Browser STEP/IGES/BREP import and mesh/face mapping through OCCT WebAssembly"
+license_paths = ["LICENSE.md"]
+license_note = "LGPL-2.1 wrapper; OCCT exception and dependency notices must be reviewed separately"
+docs = ["README.md"]
+submodule_path = "occt"
+submodule_snapshot = "occt-import-js-occt"
+submodule_origin = "https://git.dev.opencascade.org/repos/occt.git"
+
+[[snapshot]]
+id = "mlightcad"
+project = "mlightcad"
+version = "v1.7.7"
+commit = "9a5213ba389e0aa8f8477e72a8ebc67a1112fc5b"
+origin = "https://github.com/mlightcad/cad-viewer"
+baseline = true
+seed = "mlightcad"
+archive_tree_sha256 = "d15a11c4c774148aa7ffa2a037078b551804dad560677e05055d199424518697"
+purpose = "DXF web viewer/editor data model, text, layers, commands and portable viewing/export examples"
+license_paths = ["LICENSE"]
+license_note = "Primarily MIT DXF path; optional LibreDWG converter GPL-3.0 and proprietary parser have separate terms"
+docs = ["README.md", "docs"]
+docs_candidates = ["https://mlightcad.com/cad-viewer/docs/"]
+
+[[snapshot]]
+id = "dxf-viewer"
+project = "dxf-viewer"
+version = "v1.0.50"
+commit = "1e429fe0977efdb92f663fa46e19e6db927315fc"
+origin = "https://github.com/vagran/dxf-viewer"
+baseline = true
+seed = "dxf-viewer"
+archive_tree_sha256 = "e8cccd6c014dffce15b359336d7c9a5ae46facb021d4e9f36f984f46dd2970df"
+purpose = "DXF WebGL scene batching, block instances, text, layer toggles and worker loading"
+license_paths = ["LICENSE"]
+license_note = "MPL-2.0 viewer; parser, fonts and hatch-pattern origins require separate review"
+docs = ["README.md", "docs"]
+
+[[snapshot]]
+id = "xyflow"
+project = "xyflow"
+version = "xyflow-svelte-1.7.0"
+commit = "3d35b57317576b0916c0bfeaaedd573aaacc2839"
+origin = "https://github.com/xyflow/xyflow"
+baseline = true
+seed = "xyflow"
+archive_tree_sha256 = "2186c6df735e33b1f5939d125cf817e8a113f096b10d392d1066c25aa0f1abff"
+purpose = "Node-based assembly/workflow visualization for React or Svelte; not workflow execution"
+license_paths = ["LICENSE"]
+license_note = "MIT core; paid Pro material/services are not implied by the source checkout"
+docs = ["README.md"]
+
+[[snapshot]]
+id = "assistant-ui"
+project = "assistant-ui"
+version = "assistant-ui-react-0.15.31"
+commit = "d8124e7b427021d977abf9aabc9a057705a81644"
+origin = "https://github.com/assistant-ui/assistant-ui"
+baseline = true
+seed = "assistant-ui"
+archive_tree_sha256 = "70d1ccf045c476d1ae94c34fee402621294f00780d565da2f6a5d0f223cc5a43"
+purpose = "Chat/tool-result/approval UI patterns and frontend runtime adapters for a React option"
+license_paths = ["LICENSE"]
+license_note = "MIT open-source packages; hosted service terms and package-specific dependencies remain separate"
+docs = ["README.md", "apps/docs"]
+docs_candidates = ["https://www.assistant-ui.com/docs"]
+
+[[snapshot]]
+id = "inventree"
+project = "inventree"
+version = "1.6.1"
+commit = "be488919e4928cf16140b85d77058115a89cb4ef"
+origin = "https://github.com/inventree/InvenTree"
+baseline = true
+seed = "inventree"
+archive_tree_sha256 = "a9a030d2839a29d16c83a5619c730d46347c3aadc71a58724553ec7416cfd8c1"
+purpose = "Parts, assemblies, BOMs, quantity pricing, attachments, reports, plugins and API model examples"
+license_paths = ["LICENSE"]
+license_note = "MIT root; third-party integrations and report assets require per-component review"
+docs = ["README.md", "docs"]
+docs_candidates = ["https://docs.inventree.org/"]
+
+[[snapshot]]
+id = "erpnext"
+project = "erpnext"
+version = "v15.124.1"
+commit = "4e0dce9ea8d351cd7023ad5ed66faf3cdec0680e"
+origin = "https://github.com/frappe/erpnext"
+baseline = true
+seed = "erpnext"
+archive_tree_sha256 = "6a0dc287af272d3b66d573009896d16e3f3fcdaa1f8eb7ad5cee44c0667f69af"
+purpose = "Manufacturing routings, workstation costs, operation batch times and BOM/export concepts"
+license_paths = ["license.txt"]
+license_note = "GPL-3.0 repository root; inspect exact files and integration model before any code reuse"
+docs = ["README.md"]
+docs_candidates = ["https://erpnext.com/docs/user/manual/en/"]
+
+[[snapshot]]
+id = "docling"
+project = "docling"
+version = "v2.142.1"
+commit = "498c1b60fc2071b41e6da1719d0a85eb604113e0"
+origin = "https://github.com/docling-project/docling"
+baseline = true
+seed = "docling"
+archive_tree_sha256 = "dfa8ae009964c3f6298408e80ddcfee103abbc708e0d954063310266f75dbe24"
+purpose = "Structured PDF/document extraction, tables, OCR, provenance and error/test cases"
+license_paths = ["LICENSE"]
+license_note = "MIT code; model weights, OCR engines and external packages have separate licenses"
+docs = ["README.md", "docs"]
+docs_candidates = ["https://docling-project.github.io/docling/"]
+
+[[snapshot]]
+id = "pydantic-ai"
+project = "pydantic-ai"
+version = "v2.60.0"
+commit = "7bccbb8096be8249ebf0ed1d8f01a6fae7b20acb"
+origin = "https://github.com/pydantic/pydantic-ai"
+baseline = true
+seed = "pydantic-ai"
+archive_tree_sha256 = "a596b2cb93396bd2fefdd35876328f1de92bbd021cebcfdfb2924312f6810f50"
+purpose = "Typed product-assistant tools/results, deferred execution, approvals, persistence and eval examples"
+license_paths = ["LICENSE"]
+license_note = "MIT root; provider SDKs, optional integrations and hosted services are separate"
+docs = ["README.md", "docs"]
+docs_candidates = ["https://pydantic.dev/docs/ai/"]
+
+[[snapshot]]
+id = "or-tools"
+project = "or-tools"
+version = "v9.15"
+commit = "551ad10d94835c99e5e1e684500d3db398c0e345"
+origin = "https://github.com/google/or-tools"
+baseline = true
+seed = "or-tools"
+archive_tree_sha256 = "9b25b1a72b4bd13f491e4b893839743aa3384c11b45738efb516cdcdfa995fff"
+purpose = "Constraint optimization, job-shop scheduling, machine assignment and packing examples"
+license_paths = ["LICENSE"]
+license_note = "Apache-2.0 root; optional solvers and third-party build dependencies retain their own terms"
+docs = ["README.md", "tools/doc", "cmake/docs"]
+
+[[snapshot]]
+id = "cadquery"
+project = "cadquery"
+version = "v2.8.0"
+commit = "fb4c6d41863aee270c46ab64397f0d2675e74be0"
+origin = "https://github.com/CadQuery/cadquery"
+baseline = true
+seed = "cadquery"
+archive_tree_sha256 = "6eee328b05c4ced0bf1799c8cb28d5e411d5db18b4b1ad065ffda6350bb68076"
+purpose = "Headless CAD wrapper APIs, assemblies, import/export and tests as secondary design reference"
+license_paths = ["LICENSE"]
+license_note = "Apache-2.0 CadQuery code; OCP bindings and OCCT dependencies have distinct licenses"
+docs = ["README.md", "doc"]
+docs_candidates = ["https://cadquery.readthedocs.io/en/latest/"]
+
+[[snapshot]]
+id = "shapely"
+project = "shapely"
+version = "2.2.0"
+commit = "229c71f7128713b37201f3c77336d32b52467454"
+origin = "https://github.com/shapely/shapely"
+baseline = true
+seed = "shapely"
+archive_tree_sha256 = "18a25fa9bf4980779e10aea31f5b16535661c3379436b3a73cc08dea14b23c88"
+purpose = "Planar predicates, validity, geometry operations, vectorized APIs and regression tests"
+license_paths = ["LICENSE.txt"]
+license_note = "BSD-3-Clause Python wrapper; GEOS LGPL-2.1 dependency is not included by that license"
+docs = ["README.rst", "docs"]
+docs_candidates = ["https://shapely.readthedocs.io/"]
+
+[[snapshot]]
+id = "occt-import-js-occt"
+project = "occt"
+version = "snapshot-d2abb6d84423"
+commit = "d2abb6d844231cb8f29be6894440874a4700e4a5"
+origin = "https://github.com/Open-Cascade-SAS/OCCT"
+baseline = true
+seed = "occt-import-js-occt"
+archive_tree_sha256 = "e4193891cfd72e031770a653e9e3ae173bcf454cc3987ae94f1c93b042218580"
+purpose = "Exact OCCT 7.6.1 source revision referenced by occt-import-js 0.0.23; archived separately to preserve the wrapper snapshot and distinguish it from the installed OCCT 8.0.1 runtime"
+license_paths = ["LICENSE_LGPL_21.txt", "OCCT_LGPL_EXCEPTION.txt"]
+license_note = "LGPL-2.1 with OCCT exception; review dependency and per-file notices before reuse"
+docs = ["README.txt", "dox"]
+
+[[snapshot]]
+id = "freecad-gelso"
+project = "freecad"
+version = "0.21.2"
+commit = "b9bfa5c5507506e4515816414cd27f4851d00489"
+origin = "https://github.com/FreeCAD/FreeCAD"
+purpose = "Historical Gelso dependency. See the consumer evidence."
+license_paths = ["LICENSE"]
+docs = ["README.md", "src/Doc"]
+docs_candidates = ["https://wiki.freecad.org/"]
+external_docs = ["freecad-wiki"]
+
+[[snapshot]]
+id = "pythonocc-core-gelso"
+project = "pythonocc-core"
+version = "7.7.2"
+commit = "c8f1d571ef751d6db021e7e49acf7f7e8ddc90c0"
+origin = "https://github.com/tpaviot/pythonocc-core"
+purpose = "Historical Gelso dependency. See the consumer evidence."
+license_paths = ["LICENSE"]
+docs = ["README.md"]
+docs_candidates = ["https://github.com/tpaviot/pythonocc-documentation"]
+
+[[snapshot]]
+id = "ezdxf-gelso"
+project = "ezdxf"
+version = "v0.15.2"
+commit = "8649cbe3a140e41b721aadac1053a43199cd2df0"
+origin = "https://github.com/mozman/ezdxf"
+purpose = "Historical Gelso dependency. See the consumer evidence."
+license_paths = ["LICENSE"]
+docs = ["README.md", "docs"]
+docs_candidates = ["https://ezdxf.mozman.at/docs"]
+
+[[snapshot]]
+id = "threejs-gelso"
+project = "threejs"
+version = "r129"
+commit = "d39d82999f0ac5cdd1b4eb9f4aba3f9626f32ab6"
+origin = "https://github.com/mrdoob/three.js"
+purpose = "Historical Gelso dependency. See the consumer evidence."
+license_paths = ["LICENSE"]
+docs = ["README.md", "docs"]
+docs_candidates = ["https://threejs.org/manual/"]
+
+[[snapshot]]
+id = "pyclipper-gelso"
+project = "pyclipper"
+version = "1.3.0"
+commit = "5e10a2eda1ddf47d42b299945076ac4e6013f60c"
+origin = "https://github.com/fonttools/pyclipper"
+purpose = "Historical Gelso dependency. See the consumer evidence."
+license_paths = ["LICENSE"]
+docs = ["README.rst"]
+
+[[document]]
+id = "freecad-wiki"
+origin = "https://github.com/FreeCAD/FreeCAD-documentation"
+commit = "0499378a238ce4c77c643b9cc4a03d0947381e45"
+scope = ["README.md", "wiki/Part_API.md", "wiki/Part_Section.md", "wiki/Draft_API.md", "wiki/Draft_Rotate.md", "wiki/Topological_data_scripting.md", "wiki/FreeCAD_Scripting_Basics.md"]
+license_paths = ["LICENSE"]
+edition = "Archived Markdown conversion of the FreeCAD wiki"
+relationship = "Version correspondence with FreeCAD 0.21.2 and 1.1.4 is unverified."
+evidence = "https://github.com/FreeCAD/FreeCAD-documentation/blob/0499378a238ce4c77c643b9cc4a03d0947381e45/README.md"
+
+[[consumer]]
+id = "gelso-step"
+title = "Gelso STEP processing"
+snapshots = ["freecad-gelso", "pythonocc-core-gelso", "freecad", "occt"]
+summary = "The environment declares FreeCAD 0.21.2 and pythonocc-core 7.7.2. Both Dockerfiles replace the installed Draft module with the Gelso bundle. The exact deployed native OCCT build remains unresolved. FreeCAD 1.1.4 and OCCT V8_0_1 are comparison sources."
+evidence = [
+  { path = "gelsoag-step2real-step-processing/environment.yml", line = 7, label = "FreeCAD declaration" },
+  { path = "gelsoag-step2real-step-processing/environment.yml", line = 8, label = "pythonocc-core declaration" },
+  { path = "gelsoag-step2real-step-processing/Dockerfile", line = 15, label = "Draft override in local image" },
+  { path = "gelsoag-step2real-step-processing/build_scripts/Dockerfile", line = 13, label = "Draft override in build image" },
+  { path = "gelsoag-step2real-step-processing/stepprocessor/stepprocessor/processor.py", line = 284, label = "Area call in Processor.lambda_setup" },
+  { path = "gelsoag-step2real-step-processing/Draft", directory = true, label = "Bundled Draft source tree" },
+  { path = "gelsoag-step2real-step-processing/Draft/draftfunctions/rotate.py", line = 42, label = "Bundled Draft.rotate implementation" },
+  { path = "gelsoag-step2real-step-processing/stepp_service/requirements.txt", label = "STEP service requirements" },
+  { path = "docs/step-processor/README.md", label = "Gelso STEP technical notes" },
+]
+references = [
+  { snapshot = "freecad-gelso", path = "src/Mod/Part/App/TopoShapePyImp.cpp", line = 2899, label = "Historical FreeCAD Area binding" },
+  { snapshot = "freecad", path = "src/Mod/Part/App/TopoShapePyImp.cpp", line = 2837, label = "FreeCAD 1.1.4 Area binding for comparison" },
+]
+
+[[consumer]]
+id = "gelso-dxf"
+title = "Gelso DXF processing"
+snapshots = ["ezdxf-gelso", "pyclipper-gelso", "ezdxf", "clipper2"]
+summary = "The DXF processor pins ezdxf 0.15.2 and pyclipper 1.3.0. Pyclipper wraps Clipper 6.4.2. Clipper2 is a separate research reference. The local Dockerfile and Jenkins build recipes supply the environment evidence."
+evidence = [
+  { path = "gelsoag-step2real-dxf-processing/dxf_processor/requirements.txt", line = 1, label = "ezdxf pin" },
+  { path = "gelsoag-step2real-dxf-processing/dxf_processor/requirements.txt", line = 3, label = "pyclipper pin" },
+  { path = "gelsoag-step2real-dxf-processing/dxf_processor/dxf_processor/filecheck.py", line = 2, label = "ezdxf import" },
+  { path = "gelsoag-step2real-dxf-processing/Dockerfile", label = "Local Docker build" },
+  { path = "gelsoag-step2real-dxf-processing/Jenkinsfile", label = "CI build selection" },
+  { path = "gelsoag-step2real-dxf-processing/build_scripts/dps.Dockerfile", label = "DXF processor image recipe" },
+  { path = "gelsoag-step2real-dxf-processing/build_scripts/nes.Dockerfile", label = "Nesting image recipe" },
+  { path = "docs/dxf-processor/file-validation-and-palette.md", label = "Gelso DXF technical notes" },
+]
+
+[[consumer]]
+id = "gelso-frontend"
+title = "Gelso frontend"
+snapshots = ["threejs-gelso", "threejs"]
+summary = "The declared Three.js range is ^0.129.0. The npm lock records 0.129.0. Upstream r129 resolves to the associated Git revision. The npm artifact and Git tree have distinct identities."
+evidence = [
+  { path = "gelsoag-step2real-frontend/package.json", line = 54, label = "Three.js declared range" },
+  { path = "gelsoag-step2real-frontend/package-lock.json", line = 21219, label = "Resolved Three.js package" },
+]
+
+[[consumer]]
+id = "gelso-api"
+title = "Gelso API"
+snapshots = []
+summary = "The API uses Express, the AWS SDK, and MongoDB. Its package manifest and container recipe supply the application and build evidence. This catalog has no API-related upstream pins from Gelso."
+evidence = [
+  { path = "gelsoag-step2real-api/package.json", label = "API package manifest" },
+  { path = "gelsoag-step2real-api/build-scripts/Dockerfile", label = "API container build" },
+  { path = "gelsoag-step2real-api/build-scripts/docker-compose.yml", label = "API local deployment configuration" },
+]
+
+[[consumer]]
+id = "gelso-cdk"
+title = "Gelso CDK"
+snapshots = []
+summary = "The deployment project declares aws-cdk-lib and constructs. The app’s dependency lock records their package revisions."
+evidence = [
+  { path = "gelsoag-step2real-cdk/package.json", label = "CDK package manifest" },
+  { path = "gelsoag-step2real-cdk/package-lock.json", label = "CDK dependency lock" },
+]
+
+[[consumer]]
+id = "gelso-landing-page"
+title = "Gelso landing page"
+snapshots = []
+summary = "The landing page has its own React and i18next dependencies and npm lock."
+evidence = [
+  { path = "gelsoag-step2real-landing-page/package.json", label = "Landing page package manifest" },
+  { path = "gelsoag-step2real-landing-page/package-lock.json", label = "Landing page dependency lock" },
+]
+
+[[topic]]
+id = "step-assembly-identity"
+title = "STEP assembly identity"
+summary = "Start with historical Gelso import behavior. Then inspect the native XDE hierarchy, the Python wrapper, and the distinct OCCT revision behind the browser importer."
+consumers = ["gelso-step"]
+snapshots = ["occt", "pythonocc-core", "occt-import-js", "occt-import-js-occt"]
+references = [
+  { snapshot = "occt", path = "dox", directory = true, label = "OCCT documentation sources" },
+  { snapshot = "occt", path = "src/DataExchange/TKDESTEP/STEPCAFControl", directory = true, label = "Native STEP/XDE reader" },
+  { snapshot = "pythonocc-core", path = "src/Extend/DataExchange.py", label = "Python exchange helpers" },
+  { snapshot = "occt-import-js", path = "README.md", label = "Browser importer API and output" },
+]
+
+[[topic]]
+id = "step-area"
+title = "STEP surface area"
+summary = "Start with Gelso’s historical call site and the corresponding FreeCAD binding. Read the newer implementation separately when comparing behavior."
+consumers = ["gelso-step"]
+snapshots = ["freecad-gelso", "freecad"]

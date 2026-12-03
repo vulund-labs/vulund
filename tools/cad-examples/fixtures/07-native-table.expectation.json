@@ -1,0 +1,24 @@
+{
+  "id": "07-native-table",
+  "input": {
+    "file": "07-native-table.dxf"
+  },
+  "expectedOutput": {
+    "nativeText": [
+      "ALU",
+      "QTY 3"
+    ],
+    "tableRepresentation": "ordinary LINE grid, not ACAD_TABLE"
+  },
+  "metadata": {
+    "origin": "original Vulund control recipe v1",
+    "tags": [
+      "native-text",
+      "line-table",
+      "synthetic"
+    ],
+    "review": "analytic construction; human-review-pending",
+    "splitGroup": "07-native-table",
+    "pricing": "No material costs, machining rates or quotes are inferred."
+  }
+}
