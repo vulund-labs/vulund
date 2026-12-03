@@ -1,0 +1,27 @@
+{
+  "id": "09-conflicting-quantity",
+  "input": {
+    "file": "09-conflicting-quantity.dxf"
+  },
+  "expectedOutput": {
+    "nativeText": [
+      "QTY 3"
+    ],
+    "knownDrawnLabels": [
+      "QTY 4"
+    ],
+    "quantity": null,
+    "requiresHumanReview": true
+  },
+  "metadata": {
+    "origin": "original Vulund control recipe v1",
+    "tags": [
+      "mixed-annotations",
+      "conflict",
+      "outlined-text"
+    ],
+    "review": "analytic construction; human-review-pending",
+    "splitGroup": "09-conflicting-quantity",
+    "pricing": "No material costs, machining rates or quotes are inferred."
+  }
+}

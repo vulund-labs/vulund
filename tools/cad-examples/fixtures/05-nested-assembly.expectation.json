@@ -1,0 +1,31 @@
+{
+  "id": "05-nested-assembly",
+  "input": {
+    "file": "05-nested-assembly.step",
+    "repeatedBoxMm": [
+      2,
+      3,
+      4
+    ],
+    "nested": true
+  },
+  "expectedOutput": {
+    "partOccurrences": 3,
+    "uniquePartDefinitions": 1,
+    "rootAssemblies": 1,
+    "nestedSubassemblies": 1,
+    "totalVolumeMm3": 72
+  },
+  "metadata": {
+    "origin": "original Vulund control recipe v1",
+    "tags": [
+      "step",
+      "assembly",
+      "repeated-parts",
+      "known-bom"
+    ],
+    "review": "analytic construction; human-review-pending",
+    "splitGroup": "05-nested-assembly",
+    "pricing": "No material costs, machining rates or quotes are inferred."
+  }
+}

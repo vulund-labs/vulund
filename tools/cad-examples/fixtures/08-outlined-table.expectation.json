@@ -1,0 +1,25 @@
+{
+  "id": "08-outlined-table",
+  "input": {
+    "file": "08-outlined-table.dxf"
+  },
+  "expectedOutput": {
+    "nativeTextCount": 0,
+    "knownDrawnLabels": [
+      "ALU",
+      "QTY 3"
+    ],
+    "tableRepresentation": "LINE grid"
+  },
+  "metadata": {
+    "origin": "original Vulund control recipe v1",
+    "tags": [
+      "outlined-text",
+      "line-table",
+      "confirmed-synthetic-construction"
+    ],
+    "review": "analytic construction; human-review-pending",
+    "splitGroup": "08-outlined-table",
+    "pricing": "No material costs, machining rates or quotes are inferred."
+  }
+}
